@@ -4,7 +4,7 @@ import path from 'node:path';
 import type { API, DynamicPlatformPlugin, Logging, MatterAccessory, PlatformAccessory, PlatformConfig } from 'homebridge';
 
 import { EnergyTracker, type TrackerState } from './energyTracker.js';
-import { type EnergySample, IntuisApiError, IntuisClient, type IntuisHome, type MeasureTarget } from './intuisClient.js';
+import { type EnergySample, IntuisApiError, IntuisClient, type IntuisHome, isOffPeak, type MeasureTarget } from './intuisClient.js';
 import { type IntuisEnergyConfig, MATTER_LABEL_MAX, PLATFORM_NAME, PLUGIN_NAME, SCALE_SECONDS } from './settings.js';
 
 /** getroommeasure error: "There is no relay thermostat device in this room". */
@@ -48,6 +48,8 @@ export class IntuisEnergyPlatform implements DynamicPlatformPlugin {
   private readonly config: IntuisEnergyConfig;
   private readonly cached = new Map<string, MatterAccessory>();
   private readonly devices = new Map<string, Device>();
+  /** The off-peak contact sensor, when published: its UUID and the meter manager it follows. */
+  private offPeak?: { uuid: string; meterId: string; name: string; last?: boolean; busy?: boolean };
   private readonly noMeasureRooms = new Set<string>();
   private client?: IntuisClient;
   private home?: IntuisHome;
@@ -136,11 +138,13 @@ export class IntuisEnergyPlatform implements DynamicPlatformPlugin {
 
     const saved = await this.loadState();
     const targets = this.discoverTargets(home);
-    await this.registerAccessories(home, targets, saved);
+    const offPeak = await this.discoverOffPeak(home);
+    await this.registerAccessories(home, targets, saved, offPeak);
 
     const minutes = Math.max(this.config.pollInterval ?? 15, 5);
     await this.poll();
-    this.timer = setInterval(() => void this.poll(), minutes * 60_000);
+    await this.pollOffPeak();
+    this.timer = setInterval(() => void this.poll().then(() => this.pollOffPeak()), minutes * 60_000);
     this.log.info(`Reading energy every ${minutes} min (scale ${this.scale}, ${this.devices.size} device(s)).`);
   }
 
@@ -203,10 +207,31 @@ export class IntuisEnergyPlatform implements DynamicPlatformPlugin {
     return result;
   }
 
+  /** The meter manager whose tariff period drives the off-peak sensor, if any and if it reports one. */
+  private async discoverOffPeak(home: IntuisHome): Promise<{ meterId: string; offPeak: boolean } | undefined> {
+    const meter = home.modules.find((m) => m.type === 'NMT');
+    if (this.config.exposeOffPeak === false || !meter) {
+      return undefined;
+    }
+    try {
+      const status = (await this.client!.getMeterStatus(home.id)).get(meter.id);
+      const offPeak = isOffPeak(status?.mode);
+      if (offPeak === undefined) {
+        this.log.info(`Meter manager: no peak/off-peak period reported (subscription ${status?.subscription ?? 'unknown'}), no off-peak sensor.`);
+        return undefined;
+      }
+      return { meterId: meter.id, offPeak };
+    } catch (error) {
+      this.log.warn('Meter status read failed, no off-peak sensor this time:', errorMessage(error));
+      return undefined;
+    }
+  }
+
   private async registerAccessories(
     home: IntuisHome,
     targets: Array<Target>,
     saved: Record<string, TrackerState>,
+    offPeak?: { meterId: string; offPeak: boolean },
   ): Promise<void> {
     const matter = this.api.matter!;
     const window = this.lookbackSeconds + 2 * this.step;
@@ -244,11 +269,30 @@ export class IntuisEnergyPlatform implements DynamicPlatformPlugin {
       this.log.info(`Device: ${displayName} (${model})`);
     }
 
+    if (offPeak) {
+      const uuid = matter.uuid.generate(`${PLUGIN_NAME}:${home.id}:offpeak:${offPeak.meterId}`);
+      const name = `${this.config.namePrefix ?? ''}Off-peak hours`.slice(0, MATTER_LABEL_MAX).trimEnd();
+      this.offPeak = { uuid, meterId: offPeak.meterId, name, last: offPeak.offPeak };
+      accessories.push({
+        UUID: uuid,
+        displayName: name,
+        // Closed (contact) during off-peak hours, open during peak hours: usable as an automation trigger.
+        deviceType: matter.deviceTypes.ContactSensor,
+        manufacturer: 'Intuis',
+        model: 'Off-peak hours',
+        serialNumber: `${offPeak.meterId}`.slice(0, 32),
+        firmwareRevision: '0.1.0',
+        context: { kind: 'module', id: offPeak.meterId, homeId: home.id },
+        clusters: { booleanState: { stateValue: offPeak.offPeak } },
+      });
+      this.log.info(`Device: ${name} (now ${offPeak.offPeak ? 'off-peak' : 'peak'})`);
+    }
+
     // Registering a cached accessory again rebuilds it and keeps its Matter identity.
     if (accessories.length > 0) {
       await matter.registerPlatformAccessories(PLUGIN_NAME, PLATFORM_NAME, accessories);
     }
-    const stale = [...this.cached.values()].filter((a) => !this.devices.has(a.UUID));
+    const stale = [...this.cached.values()].filter((a) => !this.devices.has(a.UUID) && a.UUID !== this.offPeak?.uuid);
     if (stale.length > 0) {
       this.log.info(`Removing ${stale.length} device(s) no longer on the account: ${stale.map((a) => a.displayName).join(', ')}`);
       await matter.unregisterPlatformAccessories(PLUGIN_NAME, PLATFORM_NAME, stale);
@@ -340,6 +384,29 @@ export class IntuisEnergyPlatform implements DynamicPlatformPlugin {
     }
   }
 
+  /** Follows the tariff period of the meter manager. Read-only; a failure keeps the last state. */
+  private async pollOffPeak(): Promise<void> {
+    const sensor = this.offPeak;
+    // One read at a time, even if a slow cloud makes two polls overlap.
+    if (!sensor || sensor.busy || !this.client || !this.home) {
+      return;
+    }
+    sensor.busy = true;
+    try {
+      const offPeak = isOffPeak((await this.client.getMeterStatus(this.home.id)).get(sensor.meterId)?.mode);
+      if (offPeak === undefined || offPeak === sensor.last) {
+        return;
+      }
+      sensor.last = offPeak;
+      await this.api.matter!.updateAccessoryState(sensor.uuid, 'booleanState', { stateValue: offPeak });
+      this.log.info(`${sensor.name}: ${offPeak ? 'off-peak' : 'peak'} period started.`);
+    } catch (error) {
+      this.log.warn('Meter status read failed:', errorMessage(error));
+    } finally {
+      sensor.busy = false;
+    }
+  }
+
   private async loadState(): Promise<Record<string, TrackerState>> {
     try {
       const raw = JSON.parse(await fs.readFile(this.statePath, 'utf8')) as unknown;
@@ -378,6 +445,7 @@ export function sanitizeConfig(raw: PlatformConfig): IntuisEnergyConfig {
     lookbackHours: num(raw.lookbackHours, 2, 72),
     exposePower: typeof raw.exposePower === 'boolean' ? raw.exposePower : undefined,
     exposeMeter: typeof raw.exposeMeter === 'boolean' ? raw.exposeMeter : undefined,
+    exposeOffPeak: typeof raw.exposeOffPeak === 'boolean' ? raw.exposeOffPeak : undefined,
     excludeRooms: Array.isArray(raw.excludeRooms) ? raw.excludeRooms.filter((r): r is string => typeof r === 'string') : undefined,
     namePrefix: typeof raw.namePrefix === 'string' ? raw.namePrefix.slice(0, 16) : undefined,
     clientId: str(raw.clientId),

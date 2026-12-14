@@ -9,7 +9,7 @@ import fc from 'fast-check';
 import type { PlatformConfig } from 'homebridge';
 
 import { EnergyTracker } from '../energyTracker.js';
-import { MAX_RESPONSE_BYTES, MAX_SLOT_WH, parseMeasures, readJson, slotEnergy } from '../intuisClient.js';
+import { IntuisClient, isOffPeak, MAX_RESPONSE_BYTES, MAX_SLOT_WH, parseMeasures, parseMeterStatus, plainId, readJson, slotEnergy } from '../intuisClient.js';
 import { sanitizeConfig } from '../platform.js';
 
 const RUNS = { numRuns: 2000 };
@@ -68,7 +68,7 @@ test('readJson: random bodies either parse or reject with an Error, never hang',
 
 test('sanitizeConfig: any config object is reduced to safe, bounded values', () => {
   fc.assert(
-    fc.property(fc.dictionary(fc.constantFrom('username', 'password', 'homeId', 'pollInterval', 'scale', 'lookbackHours', 'exposePower', 'exposeMeter', 'excludeRooms', 'namePrefix', 'clientId', 'clientSecret', 'debug', 'other'), fc.anything()), (raw) => {
+    fc.property(fc.dictionary(fc.constantFrom('username', 'password', 'homeId', 'pollInterval', 'scale', 'lookbackHours', 'exposePower', 'exposeMeter', 'exposeOffPeak', 'excludeRooms', 'namePrefix', 'clientId', 'clientSecret', 'debug', 'other'), fc.anything()), (raw) => {
       const c = sanitizeConfig({ platform: 'IntuisEnergy', ...raw } as PlatformConfig);
       if (c.pollInterval !== undefined) assert.ok(c.pollInterval >= 5 && c.pollInterval <= 1440);
       if (c.lookbackHours !== undefined) assert.ok(c.lookbackHours >= 2 && c.lookbackHours <= 72);
@@ -99,5 +99,67 @@ test('EnergyTracker: the cumulative counter never decreases, whatever the cloud 
       }
     }),
     RUNS,
+  );
+});
+
+test('parseMeterStatus: arbitrary JSON never throws and only yields short plain codes', () => {
+  fc.assert(
+    fc.property(fc.jsonValue(), (body) => {
+      for (const s of parseMeterStatus({ home: { modules: [body, { id: 'x', type: 'NMT', current_electrical_mode: body }] } }).values()) {
+        for (const v of [s.mode, s.subscription]) {
+          if (v !== undefined) assert.ok(typeof v === 'string' && /^[a-z0-9_-]{1,32}$/.test(v));
+        }
+        const o = isOffPeak(s.mode);
+        assert.ok(o === undefined || typeof o === 'boolean');
+      }
+    }),
+    RUNS,
+  );
+});
+
+test('cleanText: no control or bidi character survives, length capped', async () => {
+  const { cleanText } = await import('../intuisClient.js');
+  fc.assert(
+    fc.property(fc.anything(), (v) => {
+      const s = cleanText(v);
+      assert.ok(s.length <= 64);
+      assert.ok(!/[\u0000-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]/.test(s));
+    }),
+    RUNS,
+  );
+});
+
+test('plainId: only short plain ids pass, whatever the cloud sends', () => {
+  fc.assert(
+    fc.property(fc.anything(), (v) => {
+      const id = plainId(v);
+      assert.ok(id === undefined || /^[A-Za-z0-9:._-]{1,64}$/.test(id));
+    }),
+    RUNS,
+  );
+});
+
+test('getHomes and getMeterStatus: arbitrary cloud JSON never throws and yields clean ids and names', async () => {
+  let body: unknown;
+  const fetchImpl = (async (url: string | URL) => {
+    const json = (b: unknown) => new Response(JSON.stringify(b), { status: 200 });
+    return String(url).endsWith('/oauth2/token') ? json({ access_token: 't', refresh_token: 'r', expires_in: 10800 }) : json({ body });
+  }) as typeof fetch;
+  const client = new IntuisClient({ username: 'u', password: 'p', log: { debug() {}, info() {}, warn() {}, error() {} }, fetchImpl });
+  await client.login();
+  const value = fc.oneof(fc.jsonValue(), fc.constant({ toString: false, valueOf: 1 }), fc.string());
+  const item = fc.dictionary(fc.constantFrom('id', 'type', 'name', 'bridge', 'room_id', 'module_ids', 'timezone', 'modules', 'rooms', 'current_electrical_mode'), value);
+  await fc.assert(
+    fc.asyncProperty(fc.array(item, { maxLength: 4 }), fc.array(item, { maxLength: 4 }), async (homes, modules) => {
+      body = { homes: homes.map((h) => ({ ...h, modules, rooms: modules })), home: { modules } };
+      for (const home of await client.getHomes()) {
+        for (const x of [home, ...home.rooms, ...home.modules]) {
+          assert.ok(/^[A-Za-z0-9:._-]{1,64}$/.test(x.id));
+          assert.ok(typeof x.name === 'string' && x.name.length <= 64 && !/[\u0000-\u001f]/.test(x.name));
+        }
+      }
+      await client.getMeterStatus('h1');
+    }),
+    { numRuns: 300 },
   );
 });

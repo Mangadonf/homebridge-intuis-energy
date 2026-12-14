@@ -46,6 +46,14 @@ export interface IntuisHome {
   modules: IntuisModule[];
 }
 
+/** Live status of a meter manager ("Manager compteur"). */
+export interface MeterStatus {
+  /** Current tariff period, e.g. "hp" (peak) or "hc" (off-peak). */
+  mode?: string;
+  /** Tariff subscription, e.g. "hc" (peak/off-peak) or "base". */
+  subscription?: string;
+}
+
 /** One measured slot: its start (UNIX seconds) and the energy in Wh. */
 export interface EnergySample {
   start: number;
@@ -240,19 +248,33 @@ export class IntuisClient {
   async getHomes(): Promise<IntuisHome[]> {
     const data = await this.call('GET', '/api/homesdata');
     const homes = isRecord(data.body) && Array.isArray(data.body.homes) ? data.body.homes : [];
-    return homes.filter(isRecord).map((home) => {
-      const modules: IntuisModule[] = (Array.isArray(home.modules) ? home.modules : []).filter(isRecord).map((m) => ({
-        id: String(m.id),
-        type: String(m.type ?? ''),
-        name: String(m.name ?? m.id),
-        bridge: typeof m.bridge === 'string' ? m.bridge : undefined,
-        roomId: m.room_id !== undefined ? String(m.room_id) : undefined,
-      }));
-      const rooms: IntuisRoom[] = (Array.isArray(home.rooms) ? home.rooms : []).filter(isRecord).map((r) => ({
-        id: String(r.id),
-        name: String(r.name ?? r.id),
-        moduleIds: Array.isArray(r.module_ids) ? r.module_ids.map(String) : [],
-      }));
+    const result: IntuisHome[] = [];
+    for (const home of homes.filter(isRecord)) {
+      const homeId = plainId(home.id);
+      if (!homeId) {
+        continue;
+      }
+      const modules: IntuisModule[] = [];
+      for (const m of (Array.isArray(home.modules) ? home.modules : []).filter(isRecord)) {
+        const id = plainId(m.id);
+        if (id) {
+          modules.push({
+            id,
+            type: plainId(m.type) ?? '',
+            name: cleanText(m.name ?? id) || id,
+            bridge: plainId(m.bridge),
+            roomId: plainId(m.room_id),
+          });
+        }
+      }
+      const rooms: IntuisRoom[] = [];
+      for (const r of (Array.isArray(home.rooms) ? home.rooms : []).filter(isRecord)) {
+        const id = plainId(r.id);
+        if (id) {
+          const moduleIds = Array.isArray(r.module_ids) ? r.module_ids.map((v) => plainId(v)).filter((x): x is string => x !== undefined) : [];
+          rooms.push({ id, name: cleanText(r.name ?? id) || id, moduleIds });
+        }
+      }
       // Some answers only link modules to rooms through module.room_id.
       for (const room of rooms) {
         for (const m of modules) {
@@ -261,14 +283,24 @@ export class IntuisClient {
           }
         }
       }
-      return {
-        id: String(home.id),
-        name: String(home.name ?? home.id),
-        timezone: String(home.timezone ?? 'Europe/Paris'),
+      result.push({
+        id: homeId,
+        name: cleanText(home.name ?? homeId) || homeId,
+        timezone: plainId(home.timezone, /^[A-Za-z0-9_+/-]{1,64}$/) ?? 'Europe/Paris',
         rooms,
         modules,
-      };
-    });
+      });
+    }
+    return result;
+  }
+
+  /**
+   * Live status of the meter managers (NMT) of a home: the current tariff period and the subscription.
+   * Read-only `homestatus` call, the one the mobile app makes when it opens.
+   */
+  async getMeterStatus(homeId: string): Promise<Map<string, MeterStatus>> {
+    const data = await this.call('GET', `/api/homestatus?home_id=${encodeURIComponent(homeId)}`);
+    return parseMeterStatus(data.body);
   }
 
   /**
@@ -299,9 +331,10 @@ export class IntuisClient {
     for (const part of ['rooms', 'modules'] as const) {
       const items = Array.isArray(home[part]) ? home[part] : [];
       for (const item of items.filter(isRecord)) {
-        const samples = parseMeasures(item.measures, step);
-        if (samples.length > 0) {
-          result.set(String(item.id), samples);
+        const id = plainId(item.id);
+        const samples = id ? parseMeasures(item.measures, step) : [];
+        if (id && samples.length > 0) {
+          result.set(id, samples);
         }
       }
     }
@@ -411,3 +444,53 @@ export async function readJson(resp: Response): Promise<unknown> {
 }
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** Meter manager (NMT) status by module id, from a `homestatus` body. Anything unexpected is ignored. */
+export function parseMeterStatus(body: unknown): Map<string, MeterStatus> {
+  const result = new Map<string, MeterStatus>();
+  const home = isRecord(body) && isRecord(body.home) ? body.home : undefined;
+  const modules = home && Array.isArray(home.modules) ? home.modules : [];
+  for (const m of modules) {
+    // The id is printed by the probe and matched against homesdata: only a plain module id is kept.
+    if (!isRecord(m) || m.type !== 'NMT' || typeof m.id !== 'string' || !/^[0-9a-z:_-]{1,64}$/i.test(m.id)) {
+      continue;
+    }
+    // Cloud text ends up in the log: keep only short plain codes such as "hp", "hc" or "base".
+    const text = (v: unknown) => (typeof v === 'string' && /^[a-z0-9_-]{1,32}$/i.test(v) ? v.toLowerCase() : undefined);
+    result.set(m.id, { mode: text(m.current_electrical_mode), subscription: text(m.electrical_subscription) });
+  }
+  return result;
+}
+
+/** True during off-peak hours ("hc"), false during peak hours ("hp"), undefined when the period is unknown. */
+export function isOffPeak(mode: string | undefined): boolean | undefined {
+  if (mode === undefined) {
+    return undefined;
+  }
+  if (mode === 'hc' || mode.startsWith('hc_')) {
+    return true;
+  }
+  if (mode === 'hp' || mode.startsWith('hp_')) {
+    return false;
+  }
+  return undefined;
+}
+
+/** Cloud text shown in logs and Apple Home: control characters removed (no forged log lines), length capped. */
+export function cleanText(value: unknown): string {
+  // Only plain strings and numbers are text: String() on a cloud object could throw or call cloud data.
+  const text = typeof value === 'string' ? value : typeof value === 'number' && Number.isFinite(value) ? String(value) : '';
+  return text
+    .replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]/g, ' ')
+    .trim()
+    .slice(0, 64);
+}
+
+/**
+ * An identifier from the cloud (home, room, module, bridge, type), or undefined if it is not a plain one.
+ * Ids go into requests, Matter UUIDs and logs: anything but a short plain string or integer is refused.
+ */
+export function plainId(value: unknown, pattern = /^[A-Za-z0-9:._-]{1,64}$/): string | undefined {
+  const text = typeof value === 'string' ? value : typeof value === 'number' && Number.isSafeInteger(value) ? String(value) : undefined;
+  return text !== undefined && pattern.test(text) ? text : undefined;
+}

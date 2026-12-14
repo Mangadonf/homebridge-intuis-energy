@@ -150,3 +150,36 @@ test('meter power is averaged over several slots, so whole-kWh steps do not read
   assert.equal(new EnergyTracker(undefined, 48 * step).apply(samples, step, now, 3).latestPowerW, (4000 * 3600) / (3 * step));
   assert.equal(new EnergyTracker(undefined, 48 * step).apply(samples, step, now, 5).latestPowerW, (13000 * 3600) / (5 * step));
 });
+
+test('meter status: the tariff period of the meter manager drives the off-peak sensor', async () => {
+  const { parseMeterStatus, isOffPeak } = await import('../intuisClient.js');
+  const body = {
+    home: {
+      id: 'h1',
+      modules: [
+        { id: 'g1', type: 'NMG' },
+        // Shape seen on a real account (battery fields ignored: the meter manager is USB powered).
+        { id: 't1', type: 'NMT', current_electrical_mode: 'HC', electrical_subscription: 'hc', battery_percent: 10, power_index_hc: 41889 },
+        { id: 't2', type: 'NMT', current_electrical_mode: 42, electrical_subscription: 'hc\n[Intuis] fake log line' },
+      ],
+    },
+  };
+  const status = parseMeterStatus(body);
+  assert.deepEqual(status.get('t1'), { mode: 'hc', subscription: 'hc' });
+  assert.deepEqual(status.get('t2'), { mode: undefined, subscription: undefined });
+  assert.equal(status.has('g1'), false);
+  assert.equal(isOffPeak('hc'), true);
+  assert.equal(isOffPeak('hp'), false);
+  assert.equal(isOffPeak('default'), undefined);
+  assert.equal(isOffPeak(undefined), undefined);
+  assert.equal(parseMeterStatus(null).size, 0);
+});
+
+test('cloud text is cleaned before it reaches logs or Apple Home', async () => {
+  const { cleanText, parseMeterStatus } = await import('../intuisClient.js');
+  assert.equal(cleanText('Salon\n[Intuis Energy] fake line'), 'Salon [Intuis Energy] fake line');
+  assert.equal(cleanText('\u001b[31mRed\u001b[0m'), '[31mRed [0m');
+  assert.equal(cleanText('Chambre d\'amis'), 'Chambre d\'amis');
+  assert.equal(cleanText('x'.repeat(100)).length, 64);
+  assert.equal(parseMeterStatus({ home: { modules: [{ id: 'a\nb', type: 'NMT', current_electrical_mode: 'hc' }] } }).size, 0);
+});
