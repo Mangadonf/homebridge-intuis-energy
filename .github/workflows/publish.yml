@@ -65,7 +65,7 @@ jobs:
             exit 1
           fi
       - run: npm ci --ignore-scripts --no-fund
-      - run: npm audit signatures
+      - run: .github/scripts/audit-signatures.sh
       - run: npm audit --omit=dev --audit-level=low
       # Builds dist/ from TypeScript, then runs the tests on the build.
       - run: npm test

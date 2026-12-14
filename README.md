@@ -269,6 +269,7 @@ Full example:
   ```bash
   npm audit signatures
   ```
+  With npm 10 (Node 20 and 22), a single "invalid attestation" on a random package can be a known false positive ([sigstore/sigstore-js#1752](https://github.com/sigstore/sigstore-js/issues/1752)): run the command again. A package that is really tampered with fails every time.
   The npm page of each version also shows a **Provenance** section that links to the exact commit and workflow run that built it.
 
 To report a vulnerability, see [SECURITY.md](SECURITY.md). Do not open a public issue.
