@@ -84,6 +84,12 @@ jobs:
             echo "::error::Version $VERSION needs the GitHub pre-release flag set to $EXPECTED"
             exit 1
           fi
+          # The very first version of a new package has to be published by hand (npm only accepts a
+          # trusted publisher once the package exists): skip it here instead of failing the release.
+          if npm view "$(node -p "require('./package.json').name")@$VERSION" version >/dev/null 2>&1; then
+            echo "::notice::$VERSION is already on npm, nothing to stage"
+            exit 0
+          fi
           echo "Staging $VERSION under the \"$DIST_TAG\" tag"
           npm stage publish --provenance --access public --tag "$DIST_TAG"
 

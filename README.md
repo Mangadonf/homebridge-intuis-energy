@@ -218,7 +218,8 @@ Full example:
 |---|---|
 | `Missing "username" or "password" in config` | Fill in both fields. |
 | `Matter is not enabled on this bridge…` | Enable Matter on the bridge or child bridge that runs the plugin, then restart. |
-| `Authentication refused (HTTP 400/401)` | Wrong email or password, or the account cannot get a read-only token. Run `intuis-energy-probe` to check. |
+| `Startup failed: Authentication refused (HTTP 400/401). Retrying in 60 min…` | Wrong email or password, or the account cannot get a read-only token. Run `intuis-energy-probe` to check, fix the settings and restart. A refused login is retried only once an hour, so the Intuis account is never locked. |
+| `Startup failed: …. Retrying in N min.` | No network or Intuis cloud down when Homebridge started. The plugin retries on its own after 1, 5, 15, then every 30 minutes. |
 | `Home … not found` | `homeId` does not exist. Use one of the IDs listed in the same message. |
 | `…: Intuis has no measuring device in this room` | Usually a pilot-wire room without consumption data. Add it to `excludeRooms`. |
 | `Meter status read failed: …` | Intuis cloud unreachable. The off-peak sensor keeps its last state and the next poll retries. |
