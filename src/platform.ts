@@ -37,7 +37,12 @@ interface Device {
   tracker: EnergyTracker;
   /** True until the first state has been pushed since startup. */
   fresh: boolean;
+  /** The whole-home meter: it counts whole kWh, so its power is averaged over several hours. */
+  meter: boolean;
 }
+
+/** Hours the meter's average power covers: whole-kWh steps make a 1 h average jump by 1 kW. */
+const METER_POWER_HOURS = 4;
 
 export class IntuisEnergyPlatform implements DynamicPlatformPlugin {
   private readonly config: IntuisEnergyConfig;
@@ -211,7 +216,7 @@ export class IntuisEnergyPlatform implements DynamicPlatformPlugin {
       const uuid = matter.uuid.generate(`${PLUGIN_NAME}:${home.id}:${target.kind}:${target.id}`);
       const tracker = new EnergyTracker(saved[uuid], window);
       const displayName = name.length > MATTER_LABEL_MAX ? name.slice(0, MATTER_LABEL_MAX).trimEnd() : name;
-      this.devices.set(uuid, { uuid, name: displayName, target, tracker, fresh: true });
+      this.devices.set(uuid, { uuid, name: displayName, target, tracker, fresh: true, meter: meter === true });
 
       const clusters: MatterAccessory['clusters'] = {
         electricalEnergyMeasurement: {
@@ -300,7 +305,8 @@ export class IntuisEnergyPlatform implements DynamicPlatformPlugin {
 
       for (const device of devices) {
         const found = samples.get(device.target.id) ?? [];
-        const update = device.tracker.apply(found, this.step, now);
+        const powerSlots = device.meter ? Math.ceil((METER_POWER_HOURS * 3600) / this.step) : 1;
+        const update = device.tracker.apply(found, this.step, now, powerSlots);
         this.debug(
           `${device.name}: ${found.length} slot(s), +${update.deltaWh.toFixed(0)} Wh, total ${(update.cumulativeWh / 1000).toFixed(3)} kWh`,
         );

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Whole-home meter power: averaged over the last 4 hours. The meter manager reports whole kWh, so a 1-hour average only moved in 1 kW steps (seen on a real account as a fixed "1.00 kW").
 - Whole-home meter: the Intuis meter manager (`NMT`, *Manager compteur*) is published as a Matter electrical meter, so Apple Home shows the consumption of the whole home. Option `exposeMeter` (default on). It is named "Home meter" (Intuis gives it no name).
 - Property-based fuzz tests (fast-check) for everything that reads cloud data or the config, detected by OpenSSF Scorecard.
 - Ignore implausible slot values from the cloud (above 10 MWh), which could otherwise push the energy counter to infinity (found by fuzzing).
