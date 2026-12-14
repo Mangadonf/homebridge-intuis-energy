@@ -1,0 +1,131 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+
+import { EnergyTracker } from '../energyTracker.js';
+import { IntuisClient, parseMeasures, slotEnergy } from '../intuisClient.js';
+
+test('slotEnergy takes max(total, sum of tariffs) and ignores nulls', () => {
+  assert.equal(slotEnergy([null, null, 14245, 7694]), 21939);
+  assert.equal(slotEnergy([500, 200, 300, null]), 500);
+  assert.equal(slotEnergy([null, null, null, null]), undefined);
+  assert.equal(slotEnergy([0, null, null, null]), 0);
+});
+
+test('parseMeasures reads optimized blocks and snaps to slot start', () => {
+  const samples = parseMeasures([{ beg_time: 7200 + 1800, step_time: 3600, value: [[null, 10, null, null], [null, null, 20, 5]] }], 3600);
+  assert.deepEqual(samples, [{ start: 7200, wh: 10 }, { start: 10800, wh: 25 }]);
+});
+
+test('parseMeasures reads the timestamp map shape', () => {
+  assert.deepEqual(parseMeasures({ '3600': [null, 1, 2, null], '0': [3, null, null, null] }, 3600), [
+    { start: 0, wh: 3 },
+    { start: 3600, wh: 3 },
+  ]);
+});
+
+test('tracker is monotonic, counts late revisions once, folds old slots', () => {
+  const step = 3600;
+  const t = new EnergyTracker(undefined, 10 * step);
+  let u = t.apply([{ start: 0, wh: 100 }, { start: 3600, wh: 50 }], step, 3 * step);
+  assert.equal(u.cumulativeWh, 150);
+  assert.equal(u.deltaWh, 150);
+  assert.equal(u.periodStart, 0);
+  assert.equal(u.periodEnd, 7200);
+  assert.equal(u.latestPowerW, 50);
+
+  // Same data again: nothing new.
+  u = t.apply([{ start: 0, wh: 100 }, { start: 3600, wh: 50 }], step, 3 * step);
+  assert.equal(u.deltaWh, 0);
+  assert.equal(u.cumulativeWh, 150);
+
+  // Late data revises a slot up, a lower value is ignored.
+  u = t.apply([{ start: 0, wh: 90 }, { start: 3600, wh: 80 }, { start: 7200, wh: 20 }], step, 4 * step);
+  assert.equal(u.deltaWh, 50);
+  assert.equal(u.cumulativeWh, 200);
+  assert.equal(u.periodStart, 3600);
+
+  // Far later: old slots are folded into the base, total kept, re-reads of them ignored.
+  u = t.apply([{ start: 0, wh: 999 }], step, 20 * step);
+  assert.equal(u.cumulativeWh, 200);
+  assert.deepEqual(t.snapshot, { baseWh: 200, slots: {} });
+
+  // Restored from saved state.
+  const restored = new EnergyTracker(t.snapshot, 10 * step);
+  assert.equal(restored.cumulativeWh, 200);
+});
+
+test('client logs in, reads homes and home energy (mocked cloud)', async () => {
+  const calls: string[] = [];
+  const fetchImpl = (async (url: string | URL, init?: RequestInit) => {
+    const u = String(url);
+    calls.push(u);
+    const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+    if (u.endsWith('/oauth2/token')) {
+      const params = new URLSearchParams(String(init?.body));
+      assert.equal(params.get('grant_type'), 'password');
+      assert.equal(params.get('user_prefix'), 'muller');
+      return json({ access_token: 'tok', refresh_token: 'ref', expires_in: 10800 });
+    }
+    assert.equal((init?.headers as Record<string, string>).Authorization, 'Bearer tok');
+    if (u.endsWith('/api/homesdata')) {
+      return json({ body: { homes: [{ id: 'h1', name: 'Maison', rooms: [{ id: 'r1', name: 'Salon', module_ids: ['m1'] }], modules: [{ id: 'g1', type: 'NMG' }, { id: 'm1', type: 'NMH', bridge: 'g1', room_id: 'r1' }, { id: 'w1', type: 'NMW', bridge: 'g1', room_id: 'r2', name: 'Ballon' }] }] } });
+    }
+    if (u.endsWith('/api/gethomemeasure')) {
+      const body = JSON.parse(String(init?.body));
+      assert.equal(body.home.rooms[0].bridge, 'g1');
+      assert.equal(body.home.modules[0].id, 'w1');
+      return json({ body: { home: { id: 'h1', rooms: [{ id: 'r1', measures: [{ beg_time: 3600, step_time: 3600, value: [[null, null, 300, 200]] }] }], modules: [{ id: 'w1', measures: [{ beg_time: 3600, value: [[null, 1500, null, null]] }] }] } }, status: 'ok' });
+    }
+    return json({ error: { code: 2, message: 'unknown' } }, 400);
+  }) as typeof fetch;
+
+  const log = { debug() {}, info() {}, warn() {}, error() {} };
+  const client = new IntuisClient({ username: 'u', password: 'p', log, fetchImpl });
+  await client.login();
+  const [home] = await client.getHomes();
+  assert.equal(home.rooms[0].moduleIds[0], 'm1');
+  const energy = await client.getHomeEnergy('h1', [{ kind: 'room', id: 'r1', bridge: 'g1' }, { kind: 'module', id: 'w1', bridge: 'g1' }], '1hour', 0, 7200);
+  assert.deepEqual(energy.get('r1'), [{ start: 3600, wh: 500 }]);
+  assert.deepEqual(energy.get('w1'), [{ start: 3600, wh: 1500 }]);
+  assert.ok(calls[0].startsWith('https://app.muller-intuitiv.net'));
+});
+
+test('property: the cumulative counter never decreases, whatever the cloud sends', async () => {
+  const fc = (await import('fast-check')).default;
+  const step = 3600;
+  const poll = fc.record({
+    advance: fc.integer({ min: 0, max: 6 }),
+    samples: fc.array(fc.record({ slot: fc.integer({ min: -40, max: 2 }), wh: fc.integer({ min: 0, max: 5000 }) }), { maxLength: 30 }),
+  });
+  fc.assert(
+    fc.property(fc.array(poll, { maxLength: 25 }), (polls) => {
+      const t = new EnergyTracker(undefined, 38 * step);
+      let now = 100 * step;
+      let previous = 0;
+      for (const p of polls) {
+        now += p.advance * step;
+        const u = t.apply(p.samples.map((s) => ({ start: Math.floor(now / step) * step + s.slot * step, wh: s.wh })), step, now);
+        assert.ok(u.cumulativeWh >= previous);
+        assert.equal(u.cumulativeWh - previous, u.deltaWh);
+        previous = u.cumulativeWh;
+      }
+    }),
+  );
+});
+
+test('sanitizeConfig clamps values and drops unknown types', async () => {
+  const { sanitizeConfig } = await import('../platform.js');
+  const c = sanitizeConfig({ platform: 'IntuisEnergy', username: ' a@b.c ', password: ' p ', pollInterval: 1, lookbackHours: 999, scale: 'bad', excludeRooms: ['Salon', 3] } as never);
+  assert.equal(c.username, 'a@b.c');
+  assert.equal(c.password, ' p ');
+  assert.equal(c.pollInterval, 5);
+  assert.equal(c.lookbackHours, 72);
+  assert.equal(c.scale, undefined);
+  assert.deepEqual(c.excludeRooms, ['Salon']);
+});
+
+test('readJson refuses an oversized answer', async () => {
+  const { readJson, MAX_RESPONSE_BYTES } = await import('../intuisClient.js');
+  const big = new Response('"' + 'x'.repeat(MAX_RESPONSE_BYTES + 10) + '"');
+  await assert.rejects(readJson(big), /too large/);
+});

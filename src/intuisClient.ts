@@ -1,0 +1,410 @@
+import {
+  APP_IDENTIFIER,
+  APP_VERSION,
+  AUTH_SCOPE,
+  BASE_URLS,
+  DEFAULT_CLIENT_ID,
+  DEFAULT_CLIENT_SECRET,
+  ENERGY_TYPES,
+  SCALE_SECONDS,
+  USER_PREFIX,
+} from './settings.js';
+
+export interface Logger {
+  debug(message: string, ...args: unknown[]): void;
+  info(message: string, ...args: unknown[]): void;
+  warn(message: string, ...args: unknown[]): void;
+  error(message: string, ...args: unknown[]): void;
+}
+
+export class IntuisApiError extends Error {
+  constructor(message: string, readonly status?: number, readonly code?: number) {
+    super(message);
+    this.name = 'IntuisApiError';
+  }
+}
+
+export interface IntuisModule {
+  id: string;
+  type: string;
+  name: string;
+  bridge?: string;
+  roomId?: string;
+}
+
+export interface IntuisRoom {
+  id: string;
+  name: string;
+  moduleIds: string[];
+}
+
+export interface IntuisHome {
+  id: string;
+  name: string;
+  timezone: string;
+  rooms: IntuisRoom[];
+  modules: IntuisModule[];
+}
+
+/** One measured slot: its start (UNIX seconds) and the energy in Wh. */
+export interface EnergySample {
+  start: number;
+  wh: number;
+}
+
+/** What the plugin measures: a room (radiators) or a module (water heater). */
+export interface MeasureTarget {
+  kind: 'room' | 'module';
+  id: string;
+  bridge: string;
+}
+
+export interface ClientOptions {
+  username: string;
+  password: string;
+  clientId?: string;
+  clientSecret?: string;
+  log: Logger;
+  /** Injected for tests. */
+  fetchImpl?: typeof fetch;
+}
+
+const REQUEST_TIMEOUT_MS = 30_000;
+const MAX_ATTEMPTS = 3;
+/** Answers larger than this are refused (a homesdata or a 72 h measure is a few dozen kB). */
+export const MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
+
+type Json = Record<string, unknown>;
+
+const isRecord = (value: unknown): value is Json => typeof value === 'object' && value !== null && !Array.isArray(value);
+
+/**
+ * Minimal client for the Intuis cloud (the backend of the "Intuis Connect" app).
+ * The API is not documented: what is used here comes from the community integrations.
+ */
+export class IntuisClient {
+  private baseUrl = BASE_URLS[0];
+  private accessToken?: string;
+  private refreshToken?: string;
+  private expiresAt = 0;
+  private readonly fetch: typeof fetch;
+
+  constructor(private readonly options: ClientOptions) {
+    this.fetch = options.fetchImpl ?? fetch;
+  }
+
+  // ------------------------------------------------------------------ auth
+
+  private async tokenRequest(params: Record<string, string>): Promise<void> {
+    const body = new URLSearchParams({
+      client_id: this.options.clientId || DEFAULT_CLIENT_ID,
+      client_secret: this.options.clientSecret || DEFAULT_CLIENT_SECRET,
+      user_prefix: USER_PREFIX,
+      app_version: APP_VERSION,
+      ...params,
+    });
+    let lastError: unknown;
+    // The first cluster that answers is kept for the following calls.
+    const bases = [this.baseUrl, ...BASE_URLS.filter((b) => b !== this.baseUrl)];
+    for (const base of bases) {
+      try {
+        const resp = await this.fetch(`${base}/oauth2/token`, {
+          method: 'POST',
+          body,
+          // A redirect could carry the password to another host: refuse it.
+          redirect: 'error',
+          signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+        });
+        if (!resp.ok) {
+          // Never log the body: the request holds the password.
+          lastError = new IntuisApiError(`Authentication refused (HTTP ${resp.status})`, resp.status);
+          if (resp.status >= 400 && resp.status < 500) {
+            throw lastError;
+          }
+          continue;
+        }
+        const data = await readJson(resp);
+        if (!isRecord(data) || typeof data.access_token !== 'string') {
+          throw new IntuisApiError('Authentication answer without access_token');
+        }
+        this.baseUrl = base;
+        this.accessToken = data.access_token;
+        if (typeof data.refresh_token === 'string') {
+          this.refreshToken = data.refresh_token;
+        }
+        const expiresIn = typeof data.expires_in === 'number' ? data.expires_in : 3600;
+        this.expiresAt = Date.now() + (expiresIn - 120) * 1000;
+        return;
+      } catch (error) {
+        if (error instanceof IntuisApiError && error.status && error.status < 500) {
+          throw error;
+        }
+        lastError = error;
+      }
+    }
+    throw lastError instanceof Error ? lastError : new IntuisApiError('Cannot reach the Intuis cloud');
+  }
+
+  async login(): Promise<void> {
+    await this.tokenRequest({
+      grant_type: 'password',
+      username: this.options.username,
+      password: this.options.password,
+      scope: AUTH_SCOPE,
+    });
+  }
+
+  private async ensureToken(): Promise<string> {
+    if (this.accessToken && Date.now() < this.expiresAt) {
+      return this.accessToken;
+    }
+    if (this.refreshToken) {
+      try {
+        await this.tokenRequest({ grant_type: 'refresh_token', refresh_token: this.refreshToken });
+        return this.accessToken!;
+      } catch (error) {
+        this.options.log.debug('Token refresh refused, logging in again:', (error as Error).message);
+        this.refreshToken = undefined;
+      }
+    }
+    await this.login();
+    return this.accessToken!;
+  }
+
+  // ------------------------------------------------------------------ calls
+
+  private async call(method: 'GET' | 'POST', path: string, body?: { json?: unknown; form?: Record<string, string> }): Promise<Json> {
+    let relogged = false;
+    let lastError: unknown;
+    for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
+      const token = await this.ensureToken();
+      const headers: Record<string, string> = { Authorization: `Bearer ${token}` };
+      let payload: string | URLSearchParams | undefined;
+      if (body?.json !== undefined) {
+        headers['Content-Type'] = 'application/json';
+        payload = JSON.stringify(body.json);
+      } else if (body?.form) {
+        payload = new URLSearchParams(body.form);
+      }
+      let resp: Response;
+      try {
+        resp = await this.fetch(`${this.baseUrl}${path}`, {
+          method,
+          headers,
+          body: payload,
+          // A redirect could carry the bearer token to another host: refuse it.
+          redirect: 'error',
+          signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+        });
+      } catch (error) {
+        lastError = error;
+        await sleep(2000 * (attempt + 1));
+        continue;
+      }
+      if ((resp.status === 401 || resp.status === 403) && !relogged) {
+        relogged = true;
+        this.accessToken = undefined;
+        this.refreshToken = undefined;
+        attempt--;
+        continue;
+      }
+      if (resp.status === 429 || resp.status >= 500) {
+        const retryAfter = Number(resp.headers.get('retry-after'));
+        lastError = new IntuisApiError(`${path}: HTTP ${resp.status}`, resp.status);
+        await sleep(Number.isFinite(retryAfter) && retryAfter > 0 ? Math.min(retryAfter, 60) * 1000 : 5000 * (attempt + 1));
+        continue;
+      }
+      let data: unknown;
+      try {
+        data = await readJson(resp);
+      } catch (error) {
+        throw new IntuisApiError(`${path}: ${(error as Error).message} (HTTP ${resp.status})`, resp.status);
+      }
+      if (!resp.ok || (isRecord(data) && data.error)) {
+        const err = isRecord(data) && isRecord(data.error) ? data.error : {};
+        const code = typeof err.code === 'number' ? err.code : undefined;
+        // The cloud's message is short and fixed ("Invalid access token"...); cap it anyway.
+        const message = typeof err.message === 'string' ? err.message.slice(0, 120) : `HTTP ${resp.status}`;
+        throw new IntuisApiError(`${path}: ${message}`, resp.status, code);
+      }
+      if (!isRecord(data)) {
+        throw new IntuisApiError(`${path}: unexpected answer`);
+      }
+      return data;
+    }
+    throw lastError instanceof Error ? lastError : new IntuisApiError(`${path}: failed after ${MAX_ATTEMPTS} attempts`);
+  }
+
+  // ------------------------------------------------------------------ data
+
+  async getHomes(): Promise<IntuisHome[]> {
+    const data = await this.call('GET', '/api/homesdata');
+    const homes = isRecord(data.body) && Array.isArray(data.body.homes) ? data.body.homes : [];
+    return homes.filter(isRecord).map((home) => {
+      const modules: IntuisModule[] = (Array.isArray(home.modules) ? home.modules : []).filter(isRecord).map((m) => ({
+        id: String(m.id),
+        type: String(m.type ?? ''),
+        name: String(m.name ?? m.id),
+        bridge: typeof m.bridge === 'string' ? m.bridge : undefined,
+        roomId: m.room_id !== undefined ? String(m.room_id) : undefined,
+      }));
+      const rooms: IntuisRoom[] = (Array.isArray(home.rooms) ? home.rooms : []).filter(isRecord).map((r) => ({
+        id: String(r.id),
+        name: String(r.name ?? r.id),
+        moduleIds: Array.isArray(r.module_ids) ? r.module_ids.map(String) : [],
+      }));
+      // Some answers only link modules to rooms through module.room_id.
+      for (const room of rooms) {
+        for (const m of modules) {
+          if (m.roomId === room.id && !room.moduleIds.includes(m.id)) {
+            room.moduleIds.push(m.id);
+          }
+        }
+      }
+      return {
+        id: String(home.id),
+        name: String(home.name ?? home.id),
+        timezone: String(home.timezone ?? 'Europe/Paris'),
+        rooms,
+        modules,
+      };
+    });
+  }
+
+  /**
+   * Energy of several rooms and modules in one call, as the mobile app does.
+   * Returns the samples by target id. A target the cloud left out is absent from the map.
+   */
+  async getHomeEnergy(homeId: string, targets: MeasureTarget[], scale: string, begin: number, end: number): Promise<Map<string, EnergySample[]>> {
+    const type = ENERGY_TYPES.join(',');
+    const entry = (t: MeasureTarget) => ({ id: t.id, bridge: t.bridge, type });
+    const json = {
+      app_identifier: APP_IDENTIFIER,
+      scale,
+      date_begin: begin,
+      date_end: end,
+      home: {
+        id: homeId,
+        rooms: targets.filter((t) => t.kind === 'room').map(entry),
+        modules: targets.filter((t) => t.kind === 'module').map(entry),
+      },
+    };
+    const data = await this.call('POST', '/api/gethomemeasure', { json });
+    const home = isRecord(data.body) && isRecord(data.body.home) ? data.body.home : undefined;
+    const result = new Map<string, EnergySample[]>();
+    if (!home) {
+      return result;
+    }
+    const step = SCALE_SECONDS[scale] ?? 3600;
+    for (const part of ['rooms', 'modules'] as const) {
+      const items = Array.isArray(home[part]) ? home[part] : [];
+      for (const item of items.filter(isRecord)) {
+        const samples = parseMeasures(item.measures, step);
+        if (samples.length > 0) {
+          result.set(String(item.id), samples);
+        }
+      }
+    }
+    return result;
+  }
+
+  /** Energy of one room (fallback when gethomemeasure answers without measures). */
+  async getRoomEnergy(homeId: string, roomId: string, scale: string, begin: number, end: number): Promise<EnergySample[]> {
+    const data = await this.call('POST', '/api/getroommeasure', {
+      form: {
+        home_id: homeId,
+        room_id: roomId,
+        scale,
+        type: ENERGY_TYPES.join(','),
+        date_begin: String(begin),
+        date_end: String(end),
+        optimize: 'true',
+        app_identifier: APP_IDENTIFIER,
+      },
+    });
+    return parseMeasures(data.body, SCALE_SECONDS[scale] ?? 3600);
+  }
+}
+
+/**
+ * Energy of one slot from its columns (one per requested type, in ENERGY_TYPES order).
+ * Null columns are ignored; a slot without any number is not a measurement (undefined).
+ */
+export function slotEnergy(columns: unknown[]): number | undefined {
+  const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : undefined);
+  const total = num(columns[0]);
+  const tariffs = columns.slice(1).map(num).filter((v): v is number => v !== undefined);
+  if (total === undefined && tariffs.length === 0) {
+    return undefined;
+  }
+  const tariffSum = tariffs.reduce((a, b) => a + b, 0);
+  return Math.max(total ?? 0, tariffSum);
+}
+
+/**
+ * Parse Netatmo measures. Two shapes exist:
+ * - "optimized" blocks: [{ beg_time, step_time, value: [[v0, v1, ...], ...] }]
+ * - a map: { "<timestamp>": [v0, v1, ...] }
+ * Timestamps are snapped to the start of their slot (the cloud may stamp the middle).
+ */
+export function parseMeasures(measures: unknown, step: number): EnergySample[] {
+  const bySlot = new Map<number, number>();
+  const add = (ts: number, columns: unknown) => {
+    if (!Number.isFinite(ts) || !Array.isArray(columns)) {
+      return;
+    }
+    const wh = slotEnergy(columns);
+    if (wh === undefined) {
+      return;
+    }
+    const start = Math.floor(ts / step) * step;
+    bySlot.set(start, Math.max(bySlot.get(start) ?? 0, wh));
+  };
+  if (Array.isArray(measures)) {
+    for (const block of measures.filter(isRecord)) {
+      const begin = Number(block.beg_time);
+      const blockStep = Number(block.step_time) || step;
+      const values = Array.isArray(block.value) ? block.value : [];
+      values.forEach((columns, index) => add(begin + index * blockStep, columns));
+    }
+  } else if (isRecord(measures)) {
+    for (const [ts, columns] of Object.entries(measures)) {
+      add(Number(ts), columns);
+    }
+  }
+  return [...bySlot.entries()].sort((a, b) => a[0] - b[0]).map(([start, wh]) => ({ start, wh }));
+}
+
+/** Reads a JSON body, refusing anything larger than MAX_RESPONSE_BYTES. */
+export async function readJson(resp: Response): Promise<unknown> {
+  const declared = Number(resp.headers.get('content-length'));
+  if (Number.isFinite(declared) && declared > MAX_RESPONSE_BYTES) {
+    await resp.body?.cancel();
+    throw new Error('answer too large');
+  }
+  if (!resp.body) {
+    throw new Error('empty answer');
+  }
+  const reader = resp.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) {
+      break;
+    }
+    size += value.byteLength;
+    if (size > MAX_RESPONSE_BYTES) {
+      await reader.cancel();
+      throw new Error('answer too large');
+    }
+    chunks.push(value);
+  }
+  try {
+    return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+  } catch {
+    throw new Error('invalid JSON answer');
+  }
+}
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));

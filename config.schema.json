@@ -1,0 +1,58 @@
+{
+  "pluginAlias": "IntuisEnergy",
+  "pluginType": "platform",
+  "singular": true,
+  "headerDisplay": "Consommation électrique des radiateurs et chauffe-eau **Intuis** (Muller Intuitiv with Netatmo) dans Apple Maison, via **Matter** (iOS 27+). Lecture seule : l'intégration HomeKit native d'Intuis n'est pas modifiée. Voir le [README](https://github.com/Mangadonf/homebridge-intuis-energy#readme).",
+  "footerDisplay": "Matter doit être activé sur le bridge qui fait tourner ce plugin. Recommandé : un child bridge dédié avec Matter activé.",
+  "schema": {
+    "type": "object",
+    "required": ["username", "password"],
+    "properties": {
+      "name": { "title": "Nom", "type": "string", "default": "Intuis Energy" },
+      "username": { "title": "E-mail du compte Intuis Connect", "type": "string", "format": "email" },
+      "password": { "title": "Mot de passe Intuis Connect", "type": "string", "x-schema-form": { "type": "password" }, "description": "Utilisé uniquement pour obtenir un jeton en lecture seule auprès d'Intuis. Jamais écrit dans les logs." },
+      "homeId": { "title": "Identifiant du logement", "type": "string", "description": "Seulement si le compte a plusieurs logements. Les identifiants sont affichés dans le log au démarrage." },
+      "pollInterval": { "title": "Intervalle de relevé (minutes)", "type": "integer", "default": 15, "minimum": 5, "maximum": 1440 },
+      "scale": {
+        "title": "Résolution des mesures",
+        "type": "string",
+        "default": "1hour",
+        "oneOf": [
+          { "title": "1 heure (recommandé)", "enum": ["1hour"] },
+          { "title": "30 minutes", "enum": ["30min"] },
+          { "title": "5 minutes", "enum": ["5min"] }
+        ]
+      },
+      "lookbackHours": { "title": "Fenêtre de rattrapage (heures)", "type": "integer", "default": 36, "minimum": 2, "maximum": 72, "description": "Les données Intuis arrivent en retard. Chaque relevé relit cette fenêtre pour prendre en compte les données tardives." },
+      "exposePower": { "title": "Publier une puissance moyenne (W)", "type": "boolean", "default": true, "description": "Puissance moyenne du dernier créneau mesuré. Ce n'est pas une mesure instantanée." },
+      "excludeRooms": { "title": "Pièces à ignorer", "type": "array", "items": { "type": "string", "title": "Nom ou identifiant de pièce" } },
+      "namePrefix": { "title": "Préfixe des noms", "type": "string", "maxLength": 16, "placeholder": "Conso ", "description": "Ajouté devant le nom de chaque pièce dans Maison." },
+      "clientId": { "title": "Client ID (avancé)", "type": "string", "description": "Laisser vide : identifiant de l'application Intuis Connect par défaut." },
+      "clientSecret": { "title": "Client secret (avancé)", "type": "string", "x-schema-form": { "type": "password" }, "description": "Laisser vide." },
+      "debug": { "title": "Logs détaillés", "type": "boolean", "default": false }
+    }
+  },
+  "layout": [
+    "username",
+    "password",
+    "homeId",
+    {
+      "type": "fieldset",
+      "title": "Relevé",
+      "expandable": true,
+      "items": ["pollInterval", "scale", "lookbackHours", "exposePower"]
+    },
+    {
+      "type": "fieldset",
+      "title": "Appareils",
+      "expandable": true,
+      "items": ["namePrefix", { "key": "excludeRooms", "type": "array", "items": ["excludeRooms[]"] }]
+    },
+    {
+      "type": "fieldset",
+      "title": "Avancé",
+      "expandable": true,
+      "items": ["clientId", "clientSecret", "debug", "name"]
+    }
+  ]
+}
