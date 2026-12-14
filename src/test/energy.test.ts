@@ -106,3 +106,34 @@ test('readJson refuses an oversized answer', async () => {
   const big = new Response('"' + 'x'.repeat(MAX_RESPONSE_BYTES + 10) + '"');
   await assert.rejects(readJson(big), /too large/);
 });
+
+test('discovery publishes rooms, water heaters and the meter manager as the whole-home meter', async () => {
+  const { IntuisEnergyPlatform } = await import('../platform.js');
+  const home = {
+    id: 'h1',
+    name: 'Maison',
+    timezone: 'Europe/Paris',
+    rooms: [
+      { id: 'r1', name: 'Salon', moduleIds: ['h1'] },
+      { id: 'r2', name: 'Garage', moduleIds: ['w1'] },
+    ],
+    modules: [
+      { id: 'g1', type: 'NMG', name: '' },
+      { id: 'h1', type: 'NMH', name: 'H', bridge: 'g1', roomId: 'r1' },
+      { id: 'w1', type: 'NMW', name: '300L', bridge: 'g1', roomId: 'r2' },
+      { id: 't1', type: 'NMT', name: '', bridge: 'g1' },
+    ],
+  };
+  const discover = (config: object) =>
+    (IntuisEnergyPlatform.prototype as unknown as { discoverTargets: (h: unknown) => Array<{ target: { id: string; kind: string }; name: string; model: string; meter?: boolean }> }).discoverTargets.call(
+      { config, debug() {}, log: { warn() {} } },
+      home,
+    );
+  const all = discover({});
+  assert.deepEqual(all.map((t) => [t.target.kind, t.target.id, t.name, t.model, t.meter === true]), [
+    ['room', 'r1', 'Salon', 'Radiator', false],
+    ['module', 'w1', '300L', 'Water heater', false],
+    ['module', 't1', 'Home meter', 'Meter manager', true],
+  ]);
+  assert.equal(discover({ exposeMeter: false }).some((t) => t.meter), false);
+});

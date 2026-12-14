@@ -68,7 +68,7 @@ test('readJson: random bodies either parse or reject with an Error, never hang',
 
 test('sanitizeConfig: any config object is reduced to safe, bounded values', () => {
   fc.assert(
-    fc.property(fc.dictionary(fc.constantFrom('username', 'password', 'homeId', 'pollInterval', 'scale', 'lookbackHours', 'exposePower', 'excludeRooms', 'namePrefix', 'clientId', 'clientSecret', 'debug', 'other'), fc.anything()), (raw) => {
+    fc.property(fc.dictionary(fc.constantFrom('username', 'password', 'homeId', 'pollInterval', 'scale', 'lookbackHours', 'exposePower', 'exposeMeter', 'excludeRooms', 'namePrefix', 'clientId', 'clientSecret', 'debug', 'other'), fc.anything()), (raw) => {
       const c = sanitizeConfig({ platform: 'IntuisEnergy', ...raw } as PlatformConfig);
       if (c.pollInterval !== undefined) assert.ok(c.pollInterval >= 5 && c.pollInterval <= 1440);
       if (c.lookbackHours !== undefined) assert.ok(c.lookbackHours >= 2 && c.lookbackHours <= 72);

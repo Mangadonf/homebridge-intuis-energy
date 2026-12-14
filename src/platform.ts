@@ -13,6 +13,16 @@ const NO_MEASURE_DEVICE_CODE = 21;
 const POWER_MAX_AGE_SECONDS = 24 * 3600;
 const RADIATOR_TYPES = new Set(['NMH', 'NMR']);
 const WATER_HEATER_TYPES = new Set(['NMW']);
+/** "Manager compteur": the meter manager / load shedder installed at the electricity meter. */
+const METER_TYPES = new Set(['NMT']);
+
+/** A device to publish: what to measure, its name, its model, and whether it is the whole-home meter. */
+interface Target {
+  target: MeasureTarget;
+  name: string;
+  model: string;
+  meter?: boolean;
+}
 
 interface DeviceContext {
   kind: MeasureTarget['kind'];
@@ -129,13 +139,13 @@ export class IntuisEnergyPlatform implements DynamicPlatformPlugin {
     this.log.info(`Reading energy every ${minutes} min (scale ${this.scale}, ${this.devices.size} device(s)).`);
   }
 
-  /** One device per heated room, plus one per water heater module. */
-  private discoverTargets(home: IntuisHome): Array<{ target: MeasureTarget; name: string; model: string }> {
+  /** One device per heated room, one per water heater module, and the whole-home meter. */
+  private discoverTargets(home: IntuisHome): Array<Target> {
     const excluded = new Set((this.config.excludeRooms ?? []).map((s) => s.trim().toLowerCase()));
     const modulesById = new Map(home.modules.map((m) => [m.id, m]));
     const gateway = home.modules.find((m) => m.type === 'NMG')?.id;
     const prefix = this.config.namePrefix ?? '';
-    const result: Array<{ target: MeasureTarget; name: string; model: string }> = [];
+    const result: Array<Target> = [];
 
     for (const room of home.rooms) {
       if (excluded.has(room.name.toLowerCase()) || excluded.has(room.id)) {
@@ -176,19 +186,28 @@ export class IntuisEnergyPlatform implements DynamicPlatformPlugin {
         result.push({ target: { kind: 'module', id: heater.id, bridge: (heater.bridge ?? gateway)! }, name: `${prefix}${heater.name || 'Water heater'}`, model: 'Water heater' });
       }
     }
+    // The meter manager measures the whole home (Apple Home shows it as the home's meter).
+    if (this.config.exposeMeter !== false) {
+      for (const meter of home.modules.filter((m) => METER_TYPES.has(m.type))) {
+        const bridge = meter.bridge ?? gateway;
+        if (bridge) {
+          result.push({ target: { kind: 'module', id: meter.id, bridge }, name: `${prefix}${meter.name || 'Home meter'}`, model: 'Meter manager', meter: true });
+        }
+      }
+    }
     return result;
   }
 
   private async registerAccessories(
     home: IntuisHome,
-    targets: Array<{ target: MeasureTarget; name: string; model: string }>,
+    targets: Array<Target>,
     saved: Record<string, TrackerState>,
   ): Promise<void> {
     const matter = this.api.matter!;
     const window = this.lookbackSeconds + 2 * this.step;
     const accessories: MatterAccessory<DeviceContext>[] = [];
 
-    for (const { target, name, model } of targets) {
+    for (const { target, name, model, meter } of targets) {
       const uuid = matter.uuid.generate(`${PLUGIN_NAME}:${home.id}:${target.kind}:${target.id}`);
       const tracker = new EnergyTracker(saved[uuid], window);
       const displayName = name.length > MATTER_LABEL_MAX ? name.slice(0, MATTER_LABEL_MAX).trimEnd() : name;
@@ -201,13 +220,15 @@ export class IntuisEnergyPlatform implements DynamicPlatformPlugin {
           periodicEnergyImported: { energy: 0 },
         },
       };
-      if (this.config.exposePower !== false) {
+      // The ElectricalMeter device type requires the power cluster, even when no power is published.
+      if (this.config.exposePower !== false || meter) {
         clusters.electricalPowerMeasurement = { activePower: null };
       }
       accessories.push({
         UUID: uuid,
         displayName,
-        deviceType: matter.deviceTypes.ElectricalSensor,
+        // A meter is what Apple Home treats as the whole-home consumption; everything else is a partial load.
+        deviceType: meter ? matter.deviceTypes.ElectricalMeter : matter.deviceTypes.ElectricalSensor,
         manufacturer: 'Intuis',
         model,
         serialNumber: target.id.slice(0, 32),
@@ -350,6 +371,7 @@ export function sanitizeConfig(raw: PlatformConfig): IntuisEnergyConfig {
     scale,
     lookbackHours: num(raw.lookbackHours, 2, 72),
     exposePower: typeof raw.exposePower === 'boolean' ? raw.exposePower : undefined,
+    exposeMeter: typeof raw.exposeMeter === 'boolean' ? raw.exposeMeter : undefined,
     excludeRooms: Array.isArray(raw.excludeRooms) ? raw.excludeRooms.filter((r): r is string => typeof r === 'string') : undefined,
     namePrefix: typeof raw.namePrefix === 'string' ? raw.namePrefix.slice(0, 16) : undefined,
     clientId: str(raw.clientId),

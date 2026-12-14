@@ -47,6 +47,8 @@ export interface IntuisEnergyConfig {
   lookbackHours?: number;
   /** Publish an average power (W) computed from the latest measured slot. */
   exposePower?: boolean;
+  /** Publish the meter manager ("Manager compteur") as the whole-home meter. */
+  exposeMeter?: boolean;
   /** Rooms (name or id) to leave out. */
   excludeRooms?: string[];
   /** Name prefix of each accessory in Apple Home. */

@@ -38,14 +38,14 @@ try {
         targets.push({ kind: 'room', id: room.id, bridge });
       }
     }
-    for (const m of home.modules.filter((x) => x.type === 'NMW')) {
+    for (const m of home.modules.filter((x) => x.type === 'NMW' || x.type === 'NMT')) {
       const bridge = m.bridge ?? gateway;
       if (bridge) {
         targets.push({ kind: 'module', id: m.id, bridge });
       }
     }
     const label = (t: MeasureTarget) =>
-      t.kind === 'room' ? home.rooms.find((r) => r.id === t.id)?.name : `${home.modules.find((m) => m.id === t.id)?.name} (water heater)`;
+      t.kind === 'room' ? home.rooms.find((r) => r.id === t.id)?.name : home.modules.find((m) => m.id === t.id)?.type === 'NMT' ? 'Meter manager (whole home)' : `${home.modules.find((m) => m.id === t.id)?.name} (water heater)`;
 
     console.log(`\n  Energy over the last 24 h (scale ${scale}) via gethomemeasure:`);
     let byId = new Map();
