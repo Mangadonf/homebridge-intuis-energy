@@ -19,7 +19,7 @@
 
 A [Homebridge](https://homebridge.io) plugin that brings the **electricity consumption** of **Intuis** heaters and water heaters (Muller Intuitiv with Netatmo) into **Apple Home's Energy section**, over **Matter** (iOS 27+).
 
-One energy sensor per heated room and one per water heater, with the energy used (kWh) and an average power (W), read from the Intuis cloud.
+One energy sensor per heated room and one per water heater, plus the Intuis meter manager as the whole-home meter, with the energy used (kWh) and an average power (W), read from the Intuis cloud.
 
 The plugin is **read-only**. It asks Intuis for a read-only token, never sends a command to your heaters, and publishes no HomeKit accessory.
 
@@ -62,6 +62,7 @@ The plugin is **read-only**. It asks Intuis for a read-only token, never sends a
 |---|---|
 | One **electrical sensor** per heated room | room consumption (all radiators of the room, summed by Intuis) |
 | One **electrical sensor** per water heater | Aqua Manager module (`NMW`) consumption |
+| One **electrical meter** for the whole home | Meter manager (`NMT`, *Manager compteur*) at the electricity meter, shown by Apple Home as the home's consumption |
 | **Energy (kWh)**, cumulative | hourly (or 30 / 5 min) measures, whatever the tariff (base, peak / off-peak) |
 | **Power (W)** (optional) | average over the latest measured slot |
 
@@ -148,7 +149,8 @@ Restart the plugin and check the log:
 Home "Maison" (homeId 5f…), read-only Intuis connection.
 Device: Living room (Radiators (2))
 Device: Utility room (Water heater)
-Reading energy every 15 min (scale 1hour, 2 device(s)).
+Device: Home meter (Meter manager)
+Reading energy every 15 min (scale 1hour, 3 device(s)).
 ```
 
 ## Step 4: add the Matter bridge to Apple Home
@@ -169,6 +171,7 @@ Reading energy every 15 min (scale 1hour, 2 device(s)).
 | `scale` | string | `1hour` | Resolution asked from Intuis: `1hour`, `30min` or `5min`. |
 | `lookbackHours` | integer | `36` | Window read again at each poll to catch late data (2 to 72). |
 | `exposePower` | boolean | `true` | Publish an average power (W). |
+| `exposeMeter` | boolean | `true` | Publish the meter manager (`NMT`) as the whole-home meter. |
 | `excludeRooms` | string[] | | Rooms to ignore (name or ID). |
 | `namePrefix` | string | | Prefix of the names in Apple Home, for example `Energy `. |
 | `clientId` / `clientSecret` | string | Intuis Connect app | Advanced: leave empty. |
@@ -184,6 +187,7 @@ Full example:
   "pollInterval": 15,
   "scale": "1hour",
   "exposePower": true,
+  "exposeMeter": true,
   "excludeRooms": ["Garage"],
   "namePrefix": "Energy "
 }
@@ -201,7 +205,7 @@ Full example:
 - **Tariffs:** Intuis files measures under a type that depends on your contract (`sum_energy_elec`, `$0`, `$1`, `$2`). The plugin reads them all and takes the right total, never a double count.
 - **Restarts:** counters are saved in `intuis-energy.json` in the Homebridge storage folder, so a restart neither loses nor double counts energy.
 - **Power:** average over the latest finished slot. It is not shown when the latest data is older than 24 hours.
-- **Rooms:** one sensor per room with a radiator (`NMH`) or relay (`NMR`), one per water heater (`NMW`). A room that Intuis says has no measuring device is logged and no longer queried.
+- **Rooms:** one sensor per room with a radiator (`NMH`) or relay (`NMR`), one per water heater (`NMW`), and one Matter **electrical meter** for the meter manager (`NMT`), which measures the whole home. A room that Intuis says has no measuring device is logged and no longer queried.
 
 ## Troubleshooting
 

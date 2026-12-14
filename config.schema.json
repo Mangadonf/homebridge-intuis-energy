@@ -25,6 +25,7 @@
       },
       "lookbackHours": { "title": "Catch-up window (hours)", "type": "integer", "default": 36, "minimum": 2, "maximum": 72, "description": "Intuis data arrives late. Each poll reads this window again to pick up late data." },
       "exposePower": { "title": "Publish an average power (W)", "type": "boolean", "default": true, "description": "Average power over the latest measured slot. Not an instantaneous reading." },
+      "exposeMeter": { "title": "Publish the meter manager as the whole-home meter", "type": "boolean", "default": true, "description": "The Intuis meter manager (Manager compteur, at the electricity meter) appears in Home > Energy as the consumption of the whole home." },
       "excludeRooms": { "title": "Rooms to ignore", "type": "array", "items": { "type": "string", "title": "Room name or ID" } },
       "namePrefix": { "title": "Name prefix", "type": "string", "maxLength": 16, "placeholder": "Energy ", "description": "Added in front of each room name in Apple Home." },
       "clientId": { "title": "Client ID (advanced)", "type": "string", "description": "Leave empty: the Intuis Connect app's ID is used." },
@@ -46,7 +47,7 @@
       "type": "fieldset",
       "title": "Devices",
       "expandable": true,
-      "items": ["namePrefix", { "key": "excludeRooms", "type": "array", "items": ["excludeRooms[]"] }]
+      "items": ["exposeMeter", "namePrefix", { "key": "excludeRooms", "type": "array", "items": ["excludeRooms[]"] }]
     },
     {
       "type": "fieldset",
