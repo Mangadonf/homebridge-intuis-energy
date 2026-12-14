@@ -37,8 +37,9 @@ jobs:
           node-version: ${{ matrix.node }}
       # Exact versions from package-lock.json, no install scripts.
       - run: npm ci --ignore-scripts --no-fund
+      # Registry signatures and provenance attestations of every package (see the script for the retry rule).
       - name: Verify registry signatures of dependencies
-        run: npm audit signatures
+        run: .github/scripts/audit-signatures.sh
       - name: Check for known vulnerabilities
         run: npm audit --omit=dev --audit-level=low
       - run: npm test
