@@ -326,19 +326,22 @@ export class IntuisClient {
   }
 }
 
+/** Above this, a slot value (Wh) is not a plausible home reading and is ignored (10 MWh). */
+export const MAX_SLOT_WH = 10_000_000;
+
 /**
  * Energy of one slot from its columns (one per requested type, in ENERGY_TYPES order).
- * Null columns are ignored; a slot without any number is not a measurement (undefined).
+ * Null and implausible columns are ignored; a slot without any number is not a measurement (undefined).
  */
 export function slotEnergy(columns: unknown[]): number | undefined {
-  const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : undefined);
+  const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= MAX_SLOT_WH ? v : undefined);
   const total = num(columns[0]);
   const tariffs = columns.slice(1).map(num).filter((v): v is number => v !== undefined);
   if (total === undefined && tariffs.length === 0) {
     return undefined;
   }
   const tariffSum = tariffs.reduce((a, b) => a + b, 0);
-  return Math.max(total ?? 0, tariffSum);
+  return Math.min(Math.max(total ?? 0, tariffSum), MAX_SLOT_WH);
 }
 
 /**

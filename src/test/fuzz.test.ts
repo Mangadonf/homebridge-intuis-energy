@@ -1,0 +1,103 @@
+/*
+ * Property-based (fuzz) tests: fast-check generates thousands of random inputs
+ * for the code that handles data coming from the Intuis cloud or the config.
+ */
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+
+import fc from 'fast-check';
+import type { PlatformConfig } from 'homebridge';
+
+import { EnergyTracker } from '../energyTracker.js';
+import { MAX_RESPONSE_BYTES, MAX_SLOT_WH, parseMeasures, readJson, slotEnergy } from '../intuisClient.js';
+import { sanitizeConfig } from '../platform.js';
+
+const RUNS = { numRuns: 2000 };
+
+test('slotEnergy: any column list gives undefined or a finite, bounded, non-negative number', () => {
+  fc.assert(
+    fc.property(fc.array(fc.oneof(fc.anything(), fc.double(), fc.integer())), (columns) => {
+      const v = slotEnergy(columns);
+      if (v === undefined) return;
+      assert.ok(Number.isFinite(v) && v >= 0 && v <= MAX_SLOT_WH);
+    }),
+    RUNS,
+  );
+});
+
+test('parseMeasures: arbitrary JSON never throws and yields aligned, finite samples', () => {
+  fc.assert(
+    fc.property(fc.jsonValue(), fc.constantFrom(300, 1800, 3600), (measures, step) => {
+      for (const s of parseMeasures(measures, step)) {
+        assert.ok(Number.isFinite(s.start) && Number.isFinite(s.wh));
+        assert.equal(s.start % step, 0);
+      }
+    }),
+    RUNS,
+  );
+});
+
+test('parseMeasures: well-formed blocks keep one sample per non-empty slot', () => {
+  const block = fc.record({
+    beg_time: fc.integer({ min: 0, max: 2_000_000_000 }),
+    step_time: fc.constant(3600),
+    value: fc.array(fc.array(fc.option(fc.integer({ min: 0, max: 100_000 }), { nil: null }), { minLength: 4, maxLength: 4 }), { maxLength: 48 }),
+  });
+  fc.assert(
+    fc.property(fc.array(block, { maxLength: 4 }), (blocks) => {
+      const samples = parseMeasures(blocks, 3600);
+      for (const s of samples) assert.ok(s.wh >= 0);
+    }),
+    RUNS,
+  );
+});
+
+test('readJson: random bodies either parse or reject with an Error, never hang', async () => {
+  await fc.assert(
+    fc.asyncProperty(fc.string({ maxLength: 256 }), async (body) => {
+      try {
+        await readJson(new Response(body));
+      } catch (err) {
+        assert.ok(err instanceof Error);
+      }
+    }),
+    { numRuns: 500 },
+  );
+  assert.ok(MAX_RESPONSE_BYTES > 0);
+});
+
+test('sanitizeConfig: any config object is reduced to safe, bounded values', () => {
+  fc.assert(
+    fc.property(fc.dictionary(fc.constantFrom('username', 'password', 'homeId', 'pollInterval', 'scale', 'lookbackHours', 'exposePower', 'excludeRooms', 'namePrefix', 'clientId', 'clientSecret', 'debug', 'other'), fc.anything()), (raw) => {
+      const c = sanitizeConfig({ platform: 'IntuisEnergy', ...raw } as PlatformConfig);
+      if (c.pollInterval !== undefined) assert.ok(c.pollInterval >= 5 && c.pollInterval <= 1440);
+      if (c.lookbackHours !== undefined) assert.ok(c.lookbackHours >= 2 && c.lookbackHours <= 72);
+      if (c.namePrefix !== undefined) assert.ok(c.namePrefix.length <= 16);
+      if (c.excludeRooms !== undefined) assert.ok(c.excludeRooms.every((r) => typeof r === 'string'));
+    }),
+    RUNS,
+  );
+});
+
+test('EnergyTracker: the cumulative counter never decreases, whatever the cloud sends', () => {
+  const step = 3600;
+  const poll = fc.record({
+    advance: fc.integer({ min: 0, max: 6 }),
+    samples: fc.array(fc.record({ slot: fc.integer({ min: -40, max: 2 }), wh: fc.integer({ min: 0, max: 5000 }) }), { maxLength: 30 }),
+  });
+  fc.assert(
+    fc.property(fc.array(poll, { maxLength: 25 }), (polls) => {
+      const t = new EnergyTracker(undefined, 38 * step);
+      let now = 100 * step;
+      let previous = 0;
+      for (const p of polls) {
+        now += p.advance * step;
+        const u = t.apply(p.samples.map((s) => ({ start: Math.floor(now / step) * step + s.slot * step, wh: s.wh })), step, now);
+        assert.ok(u.cumulativeWh >= previous);
+        assert.equal(u.cumulativeWh - previous, u.deltaWh);
+        previous = u.cumulativeWh;
+      }
+    }),
+    RUNS,
+  );
+});

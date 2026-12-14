@@ -90,29 +90,6 @@ test('client logs in, reads homes and home energy (mocked cloud)', async () => {
   assert.ok(calls[0].startsWith('https://app.muller-intuitiv.net'));
 });
 
-test('property: the cumulative counter never decreases, whatever the cloud sends', async () => {
-  const fc = (await import('fast-check')).default;
-  const step = 3600;
-  const poll = fc.record({
-    advance: fc.integer({ min: 0, max: 6 }),
-    samples: fc.array(fc.record({ slot: fc.integer({ min: -40, max: 2 }), wh: fc.integer({ min: 0, max: 5000 }) }), { maxLength: 30 }),
-  });
-  fc.assert(
-    fc.property(fc.array(poll, { maxLength: 25 }), (polls) => {
-      const t = new EnergyTracker(undefined, 38 * step);
-      let now = 100 * step;
-      let previous = 0;
-      for (const p of polls) {
-        now += p.advance * step;
-        const u = t.apply(p.samples.map((s) => ({ start: Math.floor(now / step) * step + s.slot * step, wh: s.wh })), step, now);
-        assert.ok(u.cumulativeWh >= previous);
-        assert.equal(u.cumulativeWh - previous, u.deltaWh);
-        previous = u.cumulativeWh;
-      }
-    }),
-  );
-});
-
 test('sanitizeConfig clamps values and drops unknown types', async () => {
   const { sanitizeConfig } = await import('../platform.js');
   const c = sanitizeConfig({ platform: 'IntuisEnergy', username: ' a@b.c ', password: ' p ', pollInterval: 1, lookbackHours: 999, scale: 'bad', excludeRooms: ['Salon', 3] } as never);
