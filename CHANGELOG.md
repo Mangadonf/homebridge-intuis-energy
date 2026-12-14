@@ -1,14 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.1.0 (2026-12-15)
 
-- Security hardening: ids from the Intuis cloud must be short plain ids (else ignored), names and tariff codes are stripped of control and bidi characters before they reach logs or Apple Home, and cloud objects are never converted with `String()` (found by fuzzing: an object with a `toString` field made the home list throw).
-- Off-peak hours sensor: a Matter contact sensor, closed during off-peak hours (HC) and open during peak hours (HP), from the meter manager's live status (`homestatus`, read-only). For Apple Home automations. Option `exposeOffPeak` (default on).
-- Whole-home meter power: averaged over the last 4 hours. The meter manager reports whole kWh, so a 1-hour average only moved in 1 kW steps (seen on a real account as a fixed "1.00 kW").
-- Whole-home meter: the Intuis meter manager (`NMT`, *Manager compteur*) is published as a Matter electrical meter, so Apple Home shows the consumption of the whole home. Option `exposeMeter` (default on). It is named "Home meter" (Intuis gives it no name).
-- Property-based fuzz tests (fast-check) for everything that reads cloud data or the config, detected by OpenSSF Scorecard.
-- Ignore implausible slot values from the cloud (above 10 MWh), which could otherwise push the energy counter to infinity (found by fuzzing).
+First stable release, tested on a real Intuis account (Homebridge 2.5.1, Node 26, 10 heated rooms, 2 water heaters, meter manager).
 
-## 0.1.0-beta.1 (2026-12-14)
-
-- First version: one Matter electrical sensor per heated room and per water heater, with cumulative energy (kWh) and an average power (W), read from the Intuis cloud in read-only mode.
+- One Matter electrical sensor per heated room and per water heater, with cumulative energy (kWh) and an average power (W), read from the Intuis cloud in read-only mode (`read_muller` token, read calls only).
+- Whole-home meter: the Intuis meter manager (`NMT`, *Manager compteur*) is published as a Matter electrical meter named "Home meter", so Apple Home shows the consumption of the whole home. Its power is averaged over the last 4 hours, because the meter manager reports whole kWh. Option `exposeMeter` (default on).
+- "Off-peak hours" sensor: a Matter contact sensor, closed during off-peak hours (HC) and open during peak hours (HP), from the meter manager's live status, for Apple Home automations. Option `exposeOffPeak` (default on).
+- Security: every cloud answer is validated (plain ids only, control and bidi characters removed from names and codes, implausible values above 10 MWh per slot ignored, response size capped, redirects refused). Property-based fuzz tests (fast-check) cover every parser and found two robustness bugs before release.
