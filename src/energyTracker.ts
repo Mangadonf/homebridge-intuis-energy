@@ -15,7 +15,7 @@ export interface TrackerUpdate {
   deltaWh: number;
   periodStart?: number;
   periodEnd?: number;
-  /** Average power of the most recent measured slot (W), if any. */
+  /** Average power over the most recent measured slot(s) (W), if any. */
   latestPowerW?: number;
   latestSlotStart?: number;
 }
@@ -43,8 +43,12 @@ export class EnergyTracker {
     return this.state.baseWh + Object.values(this.state.slots).reduce((a, b) => a + b, 0);
   }
 
-  /** Merge freshly read samples. `now` and `step` are in seconds. */
-  apply(samples: EnergySample[], step: number, now: number): TrackerUpdate {
+  /**
+   * Merge freshly read samples. `now` and `step` are in seconds.
+   * `powerSlots` is how many finished slots the average power covers (1 = the latest slot only):
+   * a meter that counts whole kWh needs several slots for a usable power figure.
+   */
+  apply(samples: EnergySample[], step: number, now: number, powerSlots = 1): TrackerUpdate {
     let deltaWh = 0;
     let periodStart: number | undefined;
     let periodEnd: number | undefined;
@@ -84,8 +88,15 @@ export class EnergyTracker {
       deltaWh,
       periodStart,
       periodEnd,
-      latestPowerW: latest ? (latest.wh * 3600) / step : undefined,
+      latestPowerW: latest ? averagePowerW(samples, latest.start, step, Math.max(1, Math.floor(powerSlots))) : undefined,
       latestSlotStart: latest?.start,
     };
   }
+}
+
+/** Average power (W) of the `slots` slots ending with the one that starts at `latestStart`; a missing slot counts as 0. */
+function averagePowerW(samples: EnergySample[], latestStart: number, step: number, slots: number): number {
+  const first = latestStart - (slots - 1) * step;
+  const wh = samples.filter((s) => s.start >= first && s.start <= latestStart).reduce((a, s) => a + s.wh, 0);
+  return (wh * 3600) / (slots * step);
 }

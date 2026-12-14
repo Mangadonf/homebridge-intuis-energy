@@ -138,3 +138,15 @@ test('discovery publishes rooms, water heaters and the meter manager as the whol
   ]);
   assert.equal(discover({ exposeMeter: false }).some((t) => t.meter), false);
 });
+
+test('meter power is averaged over several slots, so whole-kWh steps do not read as 1 kW jumps', () => {
+  const step = 3600;
+  const t = new EnergyTracker(undefined, 48 * step);
+  const now = 100 * step + 60;
+  // Whole kWh per hour, as the meter manager reports them; slot 96 is missing (counts as 0).
+  const samples = [{ start: 95 * step, wh: 9000 }, { start: 97 * step, wh: 2000 }, { start: 98 * step, wh: 1000 }, { start: 99 * step, wh: 1000 }];
+  assert.equal(t.apply(samples, step, now).latestPowerW, 1000);
+  assert.equal(new EnergyTracker(undefined, 48 * step).apply(samples, step, now, 4).latestPowerW, 1000);
+  assert.equal(new EnergyTracker(undefined, 48 * step).apply(samples, step, now, 3).latestPowerW, (4000 * 3600) / (3 * step));
+  assert.equal(new EnergyTracker(undefined, 48 * step).apply(samples, step, now, 5).latestPowerW, (13000 * 3600) / (5 * step));
+});

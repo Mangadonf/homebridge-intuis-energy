@@ -64,7 +64,7 @@ The plugin is **read-only**. It asks Intuis for a read-only token, never sends a
 | One **electrical sensor** per water heater | Aqua Manager module (`NMW`) consumption |
 | One **electrical meter** for the whole home | Meter manager (`NMT`, *Manager compteur*) at the electricity meter, shown by Apple Home as the home's consumption |
 | **Energy (kWh)**, cumulative | hourly (or 30 / 5 min) measures, whatever the tariff (base, peak / off-peak) |
-| **Power (W)** (optional) | average over the latest measured slot |
+| **Power (W)** (optional) | average over the latest measured slot; for the whole-home meter, over the last 4 hours, because the meter manager counts whole kWh (a 1-hour average could only read 0, 1, 2… kW) |
 
 **Reliability**
 - The energy counter never goes back, even after a restart or a late correction of Intuis data.
