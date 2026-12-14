@@ -43,6 +43,10 @@ interface Device {
 
 /** Hours the meter's average power covers: whole-kWh steps make a 1 h average jump by 1 kW. */
 const METER_POWER_HOURS = 4;
+/** Delays before retrying a failed startup (cloud down, no network yet): 1, 5, 15, then every 30 min. */
+const STARTUP_RETRY_MINUTES = [1, 5, 15, 30];
+/** A refused login (wrong password) is retried rarely, so the Intuis account is never locked by retries. */
+const AUTH_RETRY_MINUTES = 60;
 
 export class IntuisEnergyPlatform implements DynamicPlatformPlugin {
   private readonly config: IntuisEnergyConfig;
@@ -54,6 +58,9 @@ export class IntuisEnergyPlatform implements DynamicPlatformPlugin {
   private client?: IntuisClient;
   private home?: IntuisHome;
   private timer?: NodeJS.Timeout;
+  private retryTimer?: NodeJS.Timeout;
+  private startAttempts = 0;
+  private stopped = false;
   private polling = false;
   private readonly statePath: string;
   private readonly scale: string;
@@ -71,13 +78,11 @@ export class IntuisEnergyPlatform implements DynamicPlatformPlugin {
     this.lookbackSeconds = Math.min(Math.max(this.config.lookbackHours ?? 36, 2), 72) * 3600;
     this.statePath = path.join(api.user.storagePath(), 'intuis-energy.json');
 
-    api.on('didFinishLaunching', () => {
-      this.start().catch((error) => this.log.error('Startup failed:', errorMessage(error)));
-    });
+    api.on('didFinishLaunching', () => void this.launch());
     api.on('shutdown', () => {
-      if (this.timer) {
-        clearInterval(this.timer);
-      }
+      this.stopped = true;
+      clearTimeout(this.retryTimer);
+      clearInterval(this.timer);
     });
   }
 
@@ -98,6 +103,26 @@ export class IntuisEnergyPlatform implements DynamicPlatformPlugin {
     }
   }
 
+  /** Starts the plugin; never throws. A failed startup is retried later instead of leaving the plugin idle. */
+  private async launch(): Promise<void> {
+    try {
+      await this.start();
+    } catch (error) {
+      if (this.stopped) {
+        return;
+      }
+      const refused = error instanceof IntuisApiError && error.status !== undefined && error.status >= 400 && error.status < 500 && error.status !== 429;
+      const minutes = refused ? AUTH_RETRY_MINUTES : STARTUP_RETRY_MINUTES[Math.min(this.startAttempts, STARTUP_RETRY_MINUTES.length - 1)];
+      this.startAttempts++;
+      this.log.error(
+        `Startup failed: ${errorMessage(error)}. Retrying in ${minutes} min.` +
+          (refused ? ' Check the username and password in the plugin settings.' : ''),
+      );
+      this.retryTimer = setTimeout(() => void this.launch(), minutes * 60_000);
+      this.retryTimer.unref?.();
+    }
+  }
+
   private async start(): Promise<void> {
     if (!this.config.username || !this.config.password) {
       this.log.error('Missing "username" or "password" in config.');
@@ -111,6 +136,9 @@ export class IntuisEnergyPlatform implements DynamicPlatformPlugin {
       return;
     }
 
+    // A retried startup begins from scratch.
+    this.devices.clear();
+    this.offPeak = undefined;
     this.client = new IntuisClient({
       username: this.config.username,
       password: this.config.password,
@@ -144,6 +172,9 @@ export class IntuisEnergyPlatform implements DynamicPlatformPlugin {
     const minutes = Math.max(this.config.pollInterval ?? 15, 5);
     await this.poll();
     await this.pollOffPeak();
+    if (this.stopped) {
+      return;
+    }
     this.timer = setInterval(() => void this.poll().then(() => this.pollOffPeak()), minutes * 60_000);
     this.log.info(`Reading energy every ${minutes} min (scale ${this.scale}, ${this.devices.size} device(s)).`);
   }
