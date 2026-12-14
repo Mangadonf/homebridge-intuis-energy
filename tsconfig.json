@@ -11,7 +11,8 @@
     "declaration": false,
     "sourceMap": true,
     "noImplicitOverride": true,
-    "noUnusedLocals": true
+    "noUnusedLocals": true,
+    "types": ["node"]
   },
   "include": ["src"]
 }
