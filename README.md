@@ -1,76 +1,139 @@
+<div align="center">
+
+<img src="https://raw.githubusercontent.com/Mangadonf/homebridge-intuis-energy/main/images/logo.png" alt="Intuis Energy logo" width="200">
+
 # Homebridge Intuis Energy
 
+[![Latest version](https://img.shields.io/npm/v/homebridge-intuis-energy/latest?style=for-the-badge&labelColor=555&color=F28130&logo=npm&logoColor=white&label=latest%20version)](https://www.npmjs.com/package/homebridge-intuis-energy)
 [![CI](https://img.shields.io/github/actions/workflow/status/Mangadonf/homebridge-intuis-energy/ci.yml?branch=main&style=for-the-badge&labelColor=555&logo=githubactions&logoColor=white&label=CI)](https://github.com/Mangadonf/homebridge-intuis-energy/actions/workflows/ci.yml)
+[![License](https://img.shields.io/github/license/Mangadonf/homebridge-intuis-energy?style=for-the-badge&labelColor=555&color=F28130&label=license)](https://github.com/Mangadonf/homebridge-intuis-energy/blob/main/LICENSE)
+
 [![CodeQL](https://img.shields.io/github/actions/workflow/status/Mangadonf/homebridge-intuis-energy/codeql.yml?branch=main&style=for-the-badge&labelColor=555&logo=github&logoColor=white&label=CodeQL)](https://github.com/Mangadonf/homebridge-intuis-energy/actions/workflows/codeql.yml)
+[![OpenSSF Scorecard](https://img.shields.io/ossf-scorecard/github.com/Mangadonf/homebridge-intuis-energy?style=for-the-badge&labelColor=555&label=OpenSSF%20Scorecard)](https://scorecard.dev/viewer/?uri=github.com/Mangadonf/homebridge-intuis-energy)
 
-Un plugin [Homebridge](https://homebridge.io) qui affiche dans **Apple Maison** la **consommation électrique** des radiateurs et du chauffe-eau **Intuis** (Muller Intuitiv with Netatmo), via **Matter** (iOS 27 ou plus récent).
+## See how much electricity your Intuis heaters and water heater use, right in Apple Home, with [Homebridge](https://homebridge.io).
 
-> **Consommation uniquement, en lecture seule.** Les radiateurs Intuis sont déjà dans Maison grâce à leur intégration HomeKit native. Ce plugin n'y touche pas : il ne crée ni thermostat ni commande, ne publie aucun accessoire HomeKit (HAP), et demande à Intuis un jeton en lecture seule (`read_muller`). Il ajoute seulement des capteurs de consommation.
+</div>
 
-> **Construit avec l'IA, ouvertement.** Ce plugin a été écrit avec [Claude](https://claude.ai) (Anthropic) : j'ai décrit le besoin, testé et relu le résultat, Claude a écrit l'essentiel du code, des tests et de cette documentation. Lisez le code, consultez la section [Sécurité](#sécurité) et signalez toute anomalie.
+---
 
-## Sommaire
+A [Homebridge](https://homebridge.io) plugin that brings the **electricity consumption** of **Intuis** heaters and water heaters (Muller Intuitiv with Netatmo) into **Apple Home's Energy section**, over **Matter** (iOS 27+).
 
-- [Ce que fait le plugin](#ce-que-fait-le-plugin)
-- [Prérequis](#prérequis)
-- [Étape 1 : vérifier le compte Intuis](#étape-1--vérifier-le-compte-intuis)
-- [Étape 2 : installer et configurer](#étape-2--installer-et-configurer)
-- [Étape 3 : ajouter le bridge Matter dans Maison](#étape-3--ajouter-le-bridge-matter-dans-maison)
-- [Options](#options)
-- [Limites](#limites)
-- [Sécurité](#sécurité)
-- [Développement](#développement)
+One energy sensor per heated room and one per water heater, with the energy used (kWh) and an average power (W), read from the Intuis cloud.
 
-## Ce que fait le plugin
+The plugin is **read-only**. It asks Intuis for a read-only token, never sends a command to your heaters, and publishes no HomeKit accessory.
 
-- Un **capteur électrique Matter** par pièce chauffée (Intuis mesure par pièce : plusieurs radiateurs d'une même pièce sont additionnés) et un par **chauffe-eau** (module Aqua Manager `NMW`).
-- Chaque capteur publie :
-  - l'**énergie cumulée** (kWh), utilisée par Maison pour la section **Énergie** ;
-  - l'énergie de chaque nouvelle période mesurée, avec ses horodatages, pour que Maison la range au bon moment ;
-  - une **puissance moyenne** (W) sur le dernier créneau mesuré (option).
-- Le compteur ne recule jamais, même après un redémarrage ou une correction tardive des données Intuis.
+> **A companion to the native Intuis HomeKit integration, not a replacement.** Intuis heaters already appear in Apple Home through their own HomeKit support, for heating control. That integration does not show consumption. This plugin adds only that: energy sensors, next to the native accessories, without touching them.
+
+> **Built with AI, openly.** This plugin was vibe-coded with [Claude](https://claude.ai) (Anthropic). I described the goal, tested and reviewed the result, while Claude wrote most of the code, the tests and this documentation. Read the code, check the [Security](#security) section and report anything odd.
+
+> **Status:** beta. Tested against Homebridge 2.5 with Matter and a simulated Intuis cloud. The read-only token and the water heater measures still need confirmation on more real accounts: reports are welcome.
+
+---
+
+## Contents
+
+- [Features](#features)
+- [How it works](#how-it-works)
+- [Requirements](#requirements)
+- [Step 1: check your Intuis account](#step-1-check-your-intuis-account)
+- [Step 2: install the plugin](#step-2-install-the-plugin)
+- [Step 3: configure](#step-3-configure)
+- [Step 4: add the Matter bridge to Apple Home](#step-4-add-the-matter-bridge-to-apple-home)
+- [Configuration reference](#configuration-reference)
+- [Using it in Apple Home](#using-it-in-apple-home)
+- [Behaviour details](#behaviour-details)
+- [Troubleshooting](#troubleshooting)
+- [FAQ](#faq)
+- [Known limitations](#known-limitations)
+- [Security](#security)
+- [Development](#development)
+- [Credits](#credits)
+- [Disclaimer](#disclaimer)
+- [License](#license)
+
+---
+
+## Features
+
+**Energy in Apple Home**
+
+| Apple Home (Energy section) | Intuis |
+|---|---|
+| One **electrical sensor** per heated room | room consumption (all radiators of the room, summed by Intuis) |
+| One **electrical sensor** per water heater | Aqua Manager module (`NMW`) consumption |
+| **Energy (kWh)**, cumulative | hourly (or 30 / 5 min) measures, whatever the tariff (base, peak / off-peak) |
+| **Power (W)** (optional) | average over the latest measured slot |
+
+**Reliability**
+- The energy counter never goes back, even after a restart or a late correction of Intuis data.
+- Each poll reads the last hours again, so data that arrives late is still counted, once.
+- Each new period is sent with its start and end time, so Apple Home files it at the right time.
+- Automatic token renewal, retries with backoff on HTTP 429 and 5xx, fallback to the second Intuis cluster.
+
+**Security**
+- Read-only token (`read_muller` scope), read calls only, no HomeKit accessory.
+- Talks only to the Intuis cloud over HTTPS, refuses redirects, caps response sizes.
+- No runtime dependency, signed npm provenance, hardened CI. See [Security](#security).
+
+## How it works
 
 ```
-Cloud Intuis (lecture seule, HTTPS)
-            │  homesdata, gethomemeasure, getroommeasure
+ Apple Home › Energy
+            ▲  Matter (ElectricalSensor)
+            │
+ Homebridge ── homebridge-intuis-energy
+            │  HTTPS, read-only token
             ▼
- Homebridge + ce plugin  ── Matter ──►  Apple Maison › Énergie
-            (aucun accessoire HomeKit)
-
-Radiateurs Intuis ── intégration HomeKit native ──► Apple Maison (inchangé)
+ Intuis cloud (app.muller-intuitiv.net) ── homesdata, gethomemeasure, getroommeasure
+            ▲
+            │
+ Intuis gateway ── radiators, water heater ── native HomeKit integration (unchanged)
 ```
 
-## Prérequis
+- Intuis measures consumption **per room**, not per radiator, and per water heater module.
+- The plugin polls the cloud every 15 minutes by default and turns the measures into a cumulative counter.
+- Apple Home reads that counter over Matter and draws its Energy charts from it.
+
+## Requirements
 
 | | |
 |---|---|
-| Homebridge | **2.5 ou plus récent**, avec **Matter activé** sur le bridge qui fait tourner le plugin |
-| Node.js | 20, 22, 24 ou 26 |
-| Apple | iOS / iPadOS / macOS **27** ou plus récent, et un concentrateur domestique (HomePod, Apple TV) |
-| Intuis | Un compte **Intuis Connect** (ou Muller Intuitiv) avec des radiateurs ou un chauffe-eau connectés |
+| Intuis | An **Intuis Connect** (or Muller Intuitiv) account, with connected radiators or a water heater |
+| Homebridge | **2.5 or later**, with **Matter enabled** on the bridge that runs the plugin |
+| Node.js | 20, 22, 24 or 26 |
+| Apple | iOS / iPadOS / macOS **27** or later, and a home hub (HomePod or Apple TV) |
 
-## Étape 1 : vérifier le compte Intuis
+## Step 1: check your Intuis account
 
-Avant de toucher à Homebridge, vérifiez que le cloud Intuis renvoie bien vos consommations :
+Before touching Homebridge, check that the Intuis cloud returns your consumption:
 
 ```bash
 npm install -g homebridge-intuis-energy
-INTUIS_USERNAME='vous@exemple.fr' INTUIS_PASSWORD='motdepasse' intuis-energy-probe
+ INTUIS_USERNAME='you@example.com' INTUIS_PASSWORD='password' intuis-energy-probe
 ```
 
-L'outil se connecte en lecture seule, liste vos logements, pièces et modules, puis la consommation des dernières 24 heures. Il n'affiche ni mot de passe ni jeton. Astuce : tapez une espace avant la commande pour qu'elle n'aille pas dans l'historique du shell (bash avec `HISTCONTROL=ignorespace`).
+The tool logs in read-only, lists your homes, rooms and modules, then the energy of the last 24 hours. It never prints the password or a token. The leading space keeps the command out of your shell history (bash with `HISTCONTROL=ignorespace`).
 
-## Étape 2 : installer et configurer
+## Step 2: install the plugin
 
-1. Installez le plugin depuis l'interface Homebridge (onglet **Plugins**, recherchez `homebridge-intuis-energy`).
-2. Renseignez l'e-mail et le mot de passe Intuis Connect.
-3. **Recommandé : un child bridge dédié avec Matter activé.** Dans les réglages du plugin, activez le child bridge puis Matter pour ce child bridge. Dans `config.json`, cela donne :
+In the Homebridge UI, open **Plugins**, search for `homebridge-intuis-energy` and install it. Or from the command line:
+
+```bash
+npm install -g homebridge-intuis-energy
+```
+
+## Step 3: configure
+
+Fill in your Intuis Connect email and password in the plugin settings.
+
+**Recommended: run the plugin in its own child bridge, with Matter enabled.** In `config.json`:
 
 ```json
 {
   "platform": "IntuisEnergy",
-  "username": "vous@exemple.fr",
-  "password": "motdepasse",
+  "username": "you@example.com",
+  "password": "your-password",
   "_bridge": {
     "username": "0E:AA:BB:CC:DD:EE",
     "port": 51920,
@@ -79,78 +142,159 @@ L'outil se connecte en lecture seule, liste vos logements, pièces et modules, p
 }
 ```
 
-4. Redémarrez. Le log doit montrer :
+Restart the plugin and check the log:
 
 ```
-[IntuisEnergy] Appareil : Salon (Radiateurs (2))
-[IntuisEnergy] Appareil : Cellier (Chauffe-eau)
-[IntuisEnergy] Relevé de la consommation toutes les 15 min (pas 1hour, 2 appareil(s)).
+Home "Maison" (homeId 5f…), read-only Intuis connection.
+Device: Living room (Radiators (2))
+Device: Utility room (Water heater)
+Reading energy every 15 min (scale 1hour, 2 device(s)).
 ```
 
-## Étape 3 : ajouter le bridge Matter dans Maison
+## Step 4: add the Matter bridge to Apple Home
 
-1. Dans Maison : **+ › Ajouter un accessoire**, puis scannez le QR code **Matter** du child bridge (affiché dans l'interface Homebridge et dans le log, avec un code d'appairage manuel).
-2. Les capteurs n'ont pas de tuile dans les pièces : c'est le comportement d'Apple pour un capteur électrique relié par un bridge. Leurs données apparaissent dans **Maison › Énergie**.
-3. Le premier relevé ne contient que les dernières heures. L'historique se construit ensuite au fil des relevés.
+1. In the Home app: **+ › Add Accessory**, then scan the child bridge's **Matter** QR code (shown in the Homebridge UI and in the log, with a manual pairing code).
+2. The sensors appear in **Home › Energy**.
+3. The first poll only covers the last hours. The history then builds up poll after poll.
 
-## Options
+## Configuration reference
 
-| Option | Type | Défaut | Description |
+| Key | Type | Default | Description |
 |---|---|---|---|
-| `username` | string | **obligatoire** | E-mail du compte Intuis Connect. |
-| `password` | string | **obligatoire** | Mot de passe Intuis Connect. |
-| `homeId` | string | premier logement | Seulement si le compte a plusieurs logements. |
-| `pollInterval` | integer | `15` | Minutes entre deux relevés (5 à 1440). |
-| `scale` | string | `1hour` | Résolution demandée à Intuis : `1hour`, `30min` ou `5min`. |
-| `lookbackHours` | integer | `36` | Fenêtre relue à chaque relevé pour prendre les données tardives (2 à 72). |
-| `exposePower` | boolean | `true` | Publier une puissance moyenne (W). |
-| `excludeRooms` | string[] | | Pièces à ignorer (nom ou identifiant). |
-| `namePrefix` | string | | Préfixe des noms dans Maison, par exemple `Conso `. |
-| `clientId` / `clientSecret` | string | app Intuis Connect | Avancé : à laisser vide. |
-| `debug` | boolean | `false` | Détail de chaque relevé dans le log. |
+| `name` | string | `Intuis Energy` | Platform name in the Homebridge logs. |
+| `username` | string | **required** | Intuis Connect email. |
+| `password` | string | **required** | Intuis Connect password. |
+| `homeId` | string | first home | Only if the account has several homes. |
+| `pollInterval` | integer | `15` | Minutes between two polls (5 to 1440). |
+| `scale` | string | `1hour` | Resolution asked from Intuis: `1hour`, `30min` or `5min`. |
+| `lookbackHours` | integer | `36` | Window read again at each poll to catch late data (2 to 72). |
+| `exposePower` | boolean | `true` | Publish an average power (W). |
+| `excludeRooms` | string[] | | Rooms to ignore (name or ID). |
+| `namePrefix` | string | | Prefix of the names in Apple Home, for example `Energy `. |
+| `clientId` / `clientSecret` | string | Intuis Connect app | Advanced: leave empty. |
+| `debug` | boolean | `false` | Log the details of each poll. |
 
-## Limites
+Full example:
 
-- **Pas de temps réel.** Intuis remonte les mesures avec du retard (de quelques dizaines de minutes à plusieurs heures, parfois un jour). La puissance affichée est une **moyenne sur le dernier créneau mesuré**, pas une mesure instantanée.
-- **Par pièce, pas par radiateur** : c'est ainsi qu'Intuis mesure.
-- Certaines pièces en **fil pilote** ne remontent aucune consommation : le plugin le signale dans le log et cesse de les interroger. Excluez-les avec `excludeRooms`.
-- **API non officielle.** Le cloud Intuis n'a pas d'API publique documentée : le plugin utilise celle de l'application mobile, comme les intégrations Home Assistant et Jeedom. Intuis peut la modifier sans prévenir.
-- Si vous changez de **type de contrat** dans l'application (base, heures creuses…), Intuis range les mesures sous un autre type : le plugin les lit tous.
+```json
+{
+  "platform": "IntuisEnergy",
+  "username": "you@example.com",
+  "password": "your-password",
+  "pollInterval": 15,
+  "scale": "1hour",
+  "exposePower": true,
+  "excludeRooms": ["Garage"],
+  "namePrefix": "Energy "
+}
+```
 
-## Sécurité
+## Using it in Apple Home
 
-- **Lecture seule** : jeton limité à `read_muller`, uniquement des appels de lecture. Aucune commande n'est envoyée aux radiateurs ni au chauffe-eau. Aucun accessoire HomeKit n'est publié : l'intégration native d'Intuis n'est pas touchée.
-- **Données minimales** : le plugin ne parle qu'aux deux serveurs Intuis, en HTTPS, refuse toute redirection (le mot de passe et le jeton ne peuvent pas partir ailleurs) et plafonne la taille des réponses. Aucune télémétrie.
-- **Identifiants** : le mot de passe reste dans le `config.json` de Homebridge, les jetons restent en mémoire. Ni l'un ni les autres ne sont jamais écrits dans les logs.
-- **Fichier local** : `intuis-energy.json` dans le dossier de Homebridge (compteurs d'énergie, aucun identifiant), lisible par le seul utilisateur Homebridge.
-- **Chaîne d'approvisionnement** :
-  - aucune dépendance à l'exécution ; dépendances de développement en versions exactes dans `package-lock.json` ;
-  - scripts d'installation désactivés ;
-  - publication par GitHub Actions via **npm trusted publishing** (OIDC, aucun jeton stocké) avec **provenance signée**, puis **mise en attente** : npm analyse chaque version et le mainteneur l'approuve avec 2FA ;
-  - chaque GitHub Action est épinglée à un commit, permissions minimales, et CodeQL, Dependabot, la revue des dépendances et OpenSSF Scorecard tournent en continu.
-- **Vérifier ce que vous installez** :
+- **Energy section:** each room and the water heater appear with their consumption, by hour, day, week and month.
+- **No room tile:** Apple Home shows no tile for an electrical sensor behind a bridge. This is how Apple handles bridged electrical sensors, not a plugin issue.
+- **Native accessories unchanged:** keep controlling your heaters from their native Intuis accessories.
+
+## Behaviour details
+
+- **Late data:** Intuis publishes measures with a delay, from tens of minutes to several hours, sometimes a day. Each poll reads the last `lookbackHours` again; a slot is counted at its highest value, once.
+- **Tariffs:** Intuis files measures under a type that depends on your contract (`sum_energy_elec`, `$0`, `$1`, `$2`). The plugin reads them all and takes the right total, never a double count.
+- **Restarts:** counters are saved in `intuis-energy.json` in the Homebridge storage folder, so a restart neither loses nor double counts energy.
+- **Power:** average over the latest finished slot. It is not shown when the latest data is older than 24 hours.
+- **Rooms:** one sensor per room with a radiator (`NMH`) or relay (`NMR`), one per water heater (`NMW`). A room that Intuis says has no measuring device is logged and no longer queried.
+
+## Troubleshooting
+
+| Log message | Cause and fix |
+|---|---|
+| `Missing "username" or "password" in config` | Fill in both fields. |
+| `Matter is not enabled on this bridge…` | Enable Matter on the bridge or child bridge that runs the plugin, then restart. |
+| `Authentication refused (HTTP 400/401)` | Wrong email or password, or the account cannot get a read-only token. Run `intuis-energy-probe` to check. |
+| `Home … not found` | `homeId` does not exist. Use one of the IDs listed in the same message. |
+| `…: Intuis has no measuring device in this room` | Usually a pilot-wire room without consumption data. Add it to `excludeRooms`. |
+| `Energy read failed: …` | Intuis cloud unreachable or rate limiting. The next poll retries automatically. |
+
+**A sensor stays at 0 kWh.** Check with `intuis-energy-probe` that Intuis returns data for that room. Pilot-wire rooms may return nothing.
+
+**Reporting a bug:** enable `debug`, reproduce, and attach the relevant log lines to an [issue](https://github.com/Mangadonf/homebridge-intuis-energy/issues). Remove your email, home and room names first.
+
+## FAQ
+
+**Does it change anything on my Intuis heaters or in the Intuis app?** No. The token is read-only and the plugin only reads.
+
+**Does it replace the native Intuis HomeKit accessories?** No. It adds energy sensors only. Keep the native accessories for heating control.
+
+**Is it real time?** No. Intuis publishes measures with a delay. The plugin shows what Intuis knows.
+
+**Why per room and not per radiator?** Intuis measures per room.
+
+**Why Matter and not HomeKit (HAP)?** Apple Home shows energy only for Matter devices that report electrical measurements (iOS 27+).
+
+**Was this written by AI?** Largely, yes: it was vibe-coded with Claude. See the note at the top of this page.
+
+## Known limitations
+
+- **Unofficial API.** Intuis has no public API: the plugin uses the one of the mobile app, like the Home Assistant and Jeedom integrations. Intuis can change it without notice.
+- The read-only `read_muller` token and the water heater measures have been checked against the community documentation, not yet on many real accounts.
+- Some pilot-wire rooms report no consumption.
+- Power (W) is an average over a slot, not an instantaneous reading.
+- The first poll only covers the last `lookbackHours`: older history is not imported into Apple Home.
+
+## Security
+
+- **Least privilege:** read-only token (`read_muller` scope), read calls only (`homesdata`, `gethomemeasure`, `getroommeasure`). No command is ever sent to your heaters or water heater, and no HomeKit accessory is published.
+- **Least data:** the plugin talks only to the two Intuis hosts, over HTTPS, and sends nothing anywhere else. No telemetry.
+- **Credentials:** the password stays in your Homebridge `config.json`; tokens live in memory only. Neither is ever logged, nor are API answers. Use a password dedicated to Intuis.
+- **Transport:** HTTPS only with standard certificate checks. Redirects are refused, so the password or token can never be forwarded to another host. Response sizes are capped.
+- **Local data:** `intuis-energy.json` (energy counters, no credential), readable by the Homebridge user only.
+- **Supply chain:**
+  - no runtime dependency; dev dependencies locked with exact versions in `package-lock.json`;
+  - install scripts are disabled;
+  - releases are built by GitHub Actions through **npm trusted publishing** (OIDC, no stored token) with **signed provenance**, then **staged**: npm scans them for malware and the maintainer approves each one with 2FA;
+  - every GitHub Action is pinned to a commit SHA, workflows use least-privilege permissions, and CodeQL, Dependabot, dependency review and OpenSSF Scorecard run continuously.
+- **Verify what you install:**
   ```bash
   npm audit signatures
   ```
+  The npm page of each version also shows a **Provenance** section that links to the exact commit and workflow run that built it.
 
-Pour signaler une vulnérabilité, voir [SECURITY.md](SECURITY.md). N'ouvrez pas de ticket public.
+To report a vulnerability, see [SECURITY.md](SECURITY.md). Do not open a public issue.
 
-## Développement
+## Development
 
 ```bash
+git clone https://github.com/Mangadonf/homebridge-intuis-energy.git
+cd homebridge-intuis-energy
 npm ci
-npm test        # compile en TypeScript puis lance les tests (node --test, fast-check)
+npm test
 ```
 
-Le code est dans `src/` :
+`npm test` compiles the TypeScript sources (`src/`) and runs the tests (`node --test`, with `fast-check` property tests).
 
-- `intuisClient.ts` : client du cloud Intuis (authentification, logements, mesures) ;
-- `energyTracker.ts` : transforme des mesures tardives et révisables en compteur cumulé monotone ;
-- `platform.ts` : plateforme Homebridge, accessoires Matter `ElectricalSensor` ;
-- `probe.ts` : outil de vérification du compte.
+To try local changes in Homebridge, run `npm pack`, then `npm install ./homebridge-intuis-energy-<version>.tgz` in your Homebridge storage directory.
 
-Références sur l'API Intuis : [intuis-connect](https://github.com/antoine-pyre/intuis-connect) (Home Assistant), [Opaland/Netatmo](https://github.com/Opaland/Netatmo) (notes sur l'API). Merci à leurs auteurs.
+Pull requests are welcome. Please include tests for behaviour changes.
 
-## Licence
+**Releasing (maintainer):**
+1. Bump `version` in `package.json` and update `CHANGELOG.md`.
+2. Create a GitHub release with a `v<version>` tag; mark versions such as `1.0.0-beta.2` as pre-releases.
+3. Approve the run in the `npm` environment. The **Publish** workflow checks the tag, runs the tests and **stages** the package on npm under the `latest` tag, or the `beta` tag for a pre-release.
+4. After npm's automated malware scan, approve the staged version with 2FA on npmjs.com (or `npm stage approve`).
 
-MIT
+See [CHANGELOG.md](CHANGELOG.md) for the release history.
+
+## Credits
+
+- [intuis-connect](https://github.com/antoine-pyre/intuis-connect) (Home Assistant) and [Opaland/Netatmo](https://github.com/Opaland/Netatmo): their notes on the Intuis API made this plugin possible.
+- [Homebridge](https://homebridge.io) and its community, for Matter support in Homebridge 2.
+- Code, tests and documentation written with [Claude](https://claude.ai) by Anthropic; designed, tested and maintained by [Mangadonf](https://github.com/Mangadonf).
+
+## Disclaimer
+
+This is an independent project, not affiliated with or endorsed by Intuis, Muller, Groupe Atlantic, Netatmo or Apple Inc. Intuis, Muller Intuitiv and Netatmo are trademarks of their respective owners; HomeKit, Apple Home and Matter are trademarks of Apple Inc. and the Connectivity Standards Alliance.
+
+This software is provided "as is", without warranty of any kind (see [LICENSE](LICENSE)). Figures come from the Intuis cloud and may differ from your electricity meter: use your supplier's bill as the reference.
+
+## License
+
+[MIT](LICENSE) © 2026 Antonio Freitas (Mangadonf)
