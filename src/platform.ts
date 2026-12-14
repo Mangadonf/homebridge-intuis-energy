@@ -83,13 +83,13 @@ export class IntuisEnergyPlatform implements DynamicPlatformPlugin {
 
   private async start(): Promise<void> {
     if (!this.config.username || !this.config.password) {
-      this.log.error('Identifiant ou mot de passe Intuis manquant dans la configuration.');
+      this.log.error('Missing "username" or "password" in config.');
       return;
     }
     if (!this.api.isMatterEnabled() || !this.api.matter) {
       this.log.error(
-        'Matter n\'est pas activé sur ce bridge. Activez Matter pour le bridge (ou le child bridge) qui fait tourner ce plugin, ' +
-          'puis redémarrez Homebridge. Ce plugin publie la consommation uniquement via Matter.',
+        'Matter is not enabled on this bridge. Enable Matter on the bridge (or child bridge) running this plugin, ' +
+          'then restart Homebridge. This plugin publishes energy over Matter only.',
       );
       return;
     }
@@ -105,19 +105,19 @@ export class IntuisEnergyPlatform implements DynamicPlatformPlugin {
     await this.client.login();
     const homes = await this.client.getHomes();
     if (homes.length === 0) {
-      this.log.error('Aucun logement trouvé sur ce compte Intuis.');
+      this.log.error('No home found on this Intuis account.');
       return;
     }
     const home = this.config.homeId ? homes.find((h) => h.id === this.config.homeId) : homes[0];
     if (!home) {
-      this.log.error(`Logement ${this.config.homeId} introuvable. Logements du compte : ${homes.map((h) => `${h.name} (${h.id})`).join(', ')}`);
+      this.log.error(`Home ${this.config.homeId} not found. Homes on this account: ${homes.map((h) => `${h.name} (${h.id})`).join(', ')}`);
       return;
     }
     if (homes.length > 1 && !this.config.homeId) {
-      this.log.warn(`Plusieurs logements sur le compte, « ${home.name} » est utilisé. Renseignez homeId pour en choisir un autre.`);
+      this.log.warn(`Several homes on this account, using "${home.name}". Set homeId to pick another one.`);
     }
     this.home = home;
-    this.log.info(`Logement « ${home.name} » (homeId ${home.id}), connexion Intuis en lecture seule.`);
+    this.log.info(`Home "${home.name}" (homeId ${home.id}), read-only Intuis connection.`);
 
     const saved = await this.loadState();
     const targets = this.discoverTargets(home);
@@ -126,7 +126,7 @@ export class IntuisEnergyPlatform implements DynamicPlatformPlugin {
     const minutes = Math.max(this.config.pollInterval ?? 15, 5);
     await this.poll();
     this.timer = setInterval(() => void this.poll(), minutes * 60_000);
-    this.log.info(`Relevé de la consommation toutes les ${minutes} min (pas ${this.scale}, ${this.devices.size} appareil(s)).`);
+    this.log.info(`Reading energy every ${minutes} min (scale ${this.scale}, ${this.devices.size} device(s)).`);
   }
 
   /** One device per heated room, plus one per water heater module. */
@@ -139,7 +139,7 @@ export class IntuisEnergyPlatform implements DynamicPlatformPlugin {
 
     for (const room of home.rooms) {
       if (excluded.has(room.name.toLowerCase()) || excluded.has(room.id)) {
-        this.debug(`Pièce exclue : ${room.name}`);
+        this.debug(`Room excluded: ${room.name}`);
         continue;
       }
       const modules = room.moduleIds.map((id) => modulesById.get(id)).filter((m) => m !== undefined);
@@ -151,8 +151,8 @@ export class IntuisEnergyPlatform implements DynamicPlatformPlugin {
         }
         result.push({
           target: { kind: 'module', id: heater.id, bridge },
-          name: `${prefix}${heater.name || 'Chauffe-eau'}`,
-          model: 'Chauffe-eau',
+          name: `${prefix}${heater.name || 'Water heater'}`,
+          model: 'Water heater',
         });
       }
       if (radiators.length === 0) {
@@ -160,20 +160,20 @@ export class IntuisEnergyPlatform implements DynamicPlatformPlugin {
       }
       const bridge = radiators.find((m) => m.bridge)?.bridge ?? gateway;
       if (!bridge) {
-        this.log.warn(`Pièce ${room.name} : passerelle introuvable, ignorée.`);
+        this.log.warn(`Room ${room.name}: no gateway found, skipped.`);
         continue;
       }
       result.push({
         target: { kind: 'room', id: room.id, bridge },
         name: `${prefix}${room.name}`,
-        model: radiators.length > 1 ? `Radiateurs (${radiators.length})` : 'Radiateur',
+        model: radiators.length > 1 ? `Radiators (${radiators.length})` : 'Radiator',
       });
     }
 
     // A water heater whose module is not listed in any room.
     for (const heater of home.modules.filter((m) => WATER_HEATER_TYPES.has(m.type))) {
       if (!result.some((r) => r.target.id === heater.id) && (heater.bridge ?? gateway)) {
-        result.push({ target: { kind: 'module', id: heater.id, bridge: (heater.bridge ?? gateway)! }, name: `${prefix}${heater.name || 'Chauffe-eau'}`, model: 'Chauffe-eau' });
+        result.push({ target: { kind: 'module', id: heater.id, bridge: (heater.bridge ?? gateway)! }, name: `${prefix}${heater.name || 'Water heater'}`, model: 'Water heater' });
       }
     }
     return result;
@@ -215,7 +215,7 @@ export class IntuisEnergyPlatform implements DynamicPlatformPlugin {
         context: { kind: target.kind, id: target.id, homeId: home.id },
         clusters,
       });
-      this.log.info(`Appareil : ${displayName} (${model})`);
+      this.log.info(`Device: ${displayName} (${model})`);
     }
 
     // Registering a cached accessory again rebuilds it and keeps its Matter identity.
@@ -224,7 +224,7 @@ export class IntuisEnergyPlatform implements DynamicPlatformPlugin {
     }
     const stale = [...this.cached.values()].filter((a) => !this.devices.has(a.UUID));
     if (stale.length > 0) {
-      this.log.info(`Retrait de ${stale.length} appareil(s) disparu(s) : ${stale.map((a) => a.displayName).join(', ')}`);
+      this.log.info(`Removing ${stale.length} device(s) no longer on the account: ${stale.map((a) => a.displayName).join(', ')}`);
       await matter.unregisterPlatformAccessories(PLUGIN_NAME, PLATFORM_NAME, stale);
     }
   }
@@ -236,7 +236,7 @@ export class IntuisEnergyPlatform implements DynamicPlatformPlugin {
     try {
       result = await client.getHomeEnergy(homeId, targets, this.scale, begin, end);
     } catch (error) {
-      this.debug('gethomemeasure a échoué, repli pièce par pièce :', errorMessage(error));
+      this.debug('gethomemeasure failed, falling back to one room per call:', errorMessage(error));
     }
     // Fallback, one room per call. A water heater only answers at module level (above).
     for (const target of targets) {
@@ -251,7 +251,7 @@ export class IntuisEnergyPlatform implements DynamicPlatformPlugin {
       } catch (error) {
         if (error instanceof IntuisApiError && error.code === NO_MEASURE_DEVICE_CODE) {
           const name = [...this.devices.values()].find((d) => d.target.id === target.id)?.name ?? target.id;
-          this.log.warn(`${name} : pas d'appareil de mesure côté Intuis, la pièce ne sera plus interrogée.`);
+          this.log.warn(`${name}: Intuis has no measuring device in this room, it will no longer be queried.`);
           this.noMeasureRooms.add(target.id);
         } else {
           this.debug(`getroommeasure ${target.id} :`, errorMessage(error));
@@ -281,7 +281,7 @@ export class IntuisEnergyPlatform implements DynamicPlatformPlugin {
         const found = samples.get(device.target.id) ?? [];
         const update = device.tracker.apply(found, this.step, now);
         this.debug(
-          `${device.name} : ${found.length} créneau(x), +${update.deltaWh.toFixed(0)} Wh, total ${(update.cumulativeWh / 1000).toFixed(3)} kWh`,
+          `${device.name}: ${found.length} slot(s), +${update.deltaWh.toFixed(0)} Wh, total ${(update.cumulativeWh / 1000).toFixed(3)} kWh`,
         );
 
         if (update.deltaWh > 0 || device.fresh) {
@@ -307,7 +307,7 @@ export class IntuisEnergyPlatform implements DynamicPlatformPlugin {
       }
       await this.saveState();
     } catch (error) {
-      this.log.warn('Relevé impossible :', errorMessage(error));
+      this.log.warn('Energy read failed:', errorMessage(error));
     } finally {
       this.polling = false;
     }

@@ -13,7 +13,7 @@ const password = process.env.INTUIS_PASSWORD;
 const scale = process.argv[2] && SCALE_SECONDS[process.argv[2]] ? process.argv[2] : '1hour';
 
 if (!username || !password) {
-  console.error('Usage : INTUIS_USERNAME=email INTUIS_PASSWORD=motdepasse npx intuis-energy-probe [5min|30min|1hour]');
+  console.error('Usage: INTUIS_USERNAME=email INTUIS_PASSWORD=password intuis-energy-probe [5min|30min|1hour]');
   process.exit(1);
 }
 
@@ -22,17 +22,17 @@ const client = new IntuisClient({ username, password, log });
 
 try {
   await client.login();
-  console.log('Connexion OK');
+  console.log('Login OK (read-only)');
   const homes = await client.getHomes();
   const end = Math.floor(Date.now() / 1000);
   const begin = end - 24 * 3600;
   for (const home of homes) {
-    console.log(`\nLogement « ${home.name} » (homeId ${home.id}, ${home.timezone})`);
+    console.log(`\nHome "${home.name}" (homeId ${home.id}, ${home.timezone})`);
     const gateway = home.modules.find((m) => m.type === 'NMG')?.id;
     const targets: MeasureTarget[] = [];
     for (const room of home.rooms) {
       const mods = room.moduleIds.map((id) => home.modules.find((m) => m.id === id)).filter((m) => m !== undefined);
-      console.log(`  Pièce ${room.name} (${room.id}) : ${mods.map((m) => `${m.type} ${m.name}`).join(', ') || 'aucun module'}`);
+      console.log(`  Room ${room.name} (${room.id}): ${mods.map((m) => `${m.type} ${m.name}`).join(', ') || 'no module'}`);
       const bridge = mods.find((m) => m.bridge)?.bridge ?? gateway;
       if (bridge && mods.some((m) => m.type === 'NMH' || m.type === 'NMR')) {
         targets.push({ kind: 'room', id: room.id, bridge });
@@ -45,37 +45,37 @@ try {
       }
     }
     const label = (t: MeasureTarget) =>
-      t.kind === 'room' ? home.rooms.find((r) => r.id === t.id)?.name : `${home.modules.find((m) => m.id === t.id)?.name} (chauffe-eau)`;
+      t.kind === 'room' ? home.rooms.find((r) => r.id === t.id)?.name : `${home.modules.find((m) => m.id === t.id)?.name} (water heater)`;
 
-    console.log(`\n  Énergie des dernières 24 h (pas ${scale}) via gethomemeasure :`);
+    console.log(`\n  Energy over the last 24 h (scale ${scale}) via gethomemeasure:`);
     let byId = new Map();
     try {
       byId = await client.getHomeEnergy(home.id, targets, scale, begin, end);
     } catch (error) {
-      console.log(`    échec : ${(error as Error).message}`);
+      console.log(`    failed: ${(error as Error).message}`);
     }
     for (const t of targets) {
       const samples = byId.get(t.id);
       if (samples) {
         const wh = samples.reduce((a: number, s: { wh: number }) => a + s.wh, 0);
         const last = samples[samples.length - 1];
-        console.log(`    ${label(t)} : ${(wh / 1000).toFixed(3)} kWh, ${samples.length} créneaux, dernier à ${new Date(last.start * 1000).toLocaleString('fr-FR')}`);
+        console.log(`    ${label(t)}: ${(wh / 1000).toFixed(3)} kWh, ${samples.length} slots, latest at ${new Date(last.start * 1000).toLocaleString()}`);
         continue;
       }
       if (t.kind !== 'room') {
-        console.log(`    ${label(t)} : aucune donnée`);
+        console.log(`    ${label(t)}: no data`);
         continue;
       }
       try {
         const room = await client.getRoomEnergy(home.id, t.id, scale, begin, end);
         const wh = room.reduce((a, s) => a + s.wh, 0);
-        console.log(`    ${label(t)} : ${room.length ? `${(wh / 1000).toFixed(3)} kWh via getroommeasure` : 'aucune donnée'}`);
+        console.log(`    ${label(t)}: ${room.length ? `${(wh / 1000).toFixed(3)} kWh via getroommeasure` : 'no data'}`);
       } catch (error) {
-        console.log(`    ${label(t)} : échec getroommeasure (${(error as Error).message})`);
+        console.log(`    ${label(t)}: getroommeasure failed (${(error as Error).message})`);
       }
     }
   }
 } catch (error) {
-  console.error(`Erreur : ${(error as Error).message}`);
+  console.error(`Error: ${(error as Error).message}`);
   process.exit(1);
 }
