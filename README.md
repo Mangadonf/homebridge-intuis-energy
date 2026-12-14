@@ -27,7 +27,7 @@ The plugin is **read-only**. It asks Intuis for a read-only token, never sends a
 
 > **Built with AI, openly.** This plugin was vibe-coded with [Claude](https://claude.ai) (Anthropic). I described the goal, tested and reviewed the result, while Claude wrote most of the code, the tests and this documentation. Read the code, check the [Security](#security) section and report anything odd.
 
-> **Status:** beta. Tested against Homebridge 2.5 with Matter and a simulated Intuis cloud. The read-only token and the water heater measures still need confirmation on more real accounts: reports are welcome.
+> **Status:** stable. Tested on a real Intuis account (Homebridge 2.5 with Matter, radiators, two water heaters and a meter manager) and against a simulated Intuis cloud in the test suite. Reports from other setups are welcome.
 
 ---
 
@@ -245,7 +245,7 @@ Full example:
 ## Known limitations
 
 - **Unofficial API.** Intuis has no public API: the plugin uses the one of the mobile app, like the Home Assistant and Jeedom integrations. Intuis can change it without notice.
-- The read-only `read_muller` token and the water heater measures have been checked against the community documentation, not yet on many real accounts.
+- The read-only `read_muller` token, the water heater and the meter manager measures have been checked on one real account; other contracts or module types may behave differently.
 - Some pilot-wire rooms report no consumption.
 - Power (W) is an average over a slot, not an instantaneous reading.
 - The off-peak sensor follows the cloud status, so it changes up to `pollInterval` minutes after the real switch.
