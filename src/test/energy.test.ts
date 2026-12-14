@@ -160,7 +160,7 @@ test('meter status: the tariff period of the meter manager drives the off-peak s
         { id: 'g1', type: 'NMG' },
         // Shape seen on a real account (battery fields ignored: the meter manager is USB powered).
         { id: 't1', type: 'NMT', current_electrical_mode: 'HC', electrical_subscription: 'hc', battery_percent: 10, power_index_hc: 41889 },
-        { id: 't2', type: 'NMT', current_electrical_mode: 42 },
+        { id: 't2', type: 'NMT', current_electrical_mode: 42, electrical_subscription: 'hc\n[Intuis] fake log line' },
       ],
     },
   };

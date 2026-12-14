@@ -438,7 +438,8 @@ export function parseMeterStatus(body: unknown): Map<string, MeterStatus> {
     if (!isRecord(m) || m.type !== 'NMT' || typeof m.id !== 'string') {
       continue;
     }
-    const text = (v: unknown) => (typeof v === 'string' && v.length > 0 && v.length <= 32 ? v.toLowerCase() : undefined);
+    // Cloud text ends up in the log: keep only short plain codes such as "hp", "hc" or "base".
+    const text = (v: unknown) => (typeof v === 'string' && /^[a-z0-9_-]{1,32}$/i.test(v) ? v.toLowerCase() : undefined);
     result.set(m.id, { mode: text(m.current_electrical_mode), subscription: text(m.electrical_subscription) });
   }
   return result;

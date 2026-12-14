@@ -102,12 +102,12 @@ test('EnergyTracker: the cumulative counter never decreases, whatever the cloud 
   );
 });
 
-test('parseMeterStatus: arbitrary JSON never throws and only yields short lowercase strings', () => {
+test('parseMeterStatus: arbitrary JSON never throws and only yields short plain codes', () => {
   fc.assert(
     fc.property(fc.jsonValue(), (body) => {
       for (const s of parseMeterStatus({ home: { modules: [body, { id: 'x', type: 'NMT', current_electrical_mode: body }] } }).values()) {
         for (const v of [s.mode, s.subscription]) {
-          if (v !== undefined) assert.ok(typeof v === 'string' && v.length <= 32 && v === v.toLowerCase());
+          if (v !== undefined) assert.ok(typeof v === 'string' && /^[a-z0-9_-]{1,32}$/.test(v));
         }
         const o = isOffPeak(s.mode);
         assert.ok(o === undefined || typeof o === 'boolean');
