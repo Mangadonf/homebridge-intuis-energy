@@ -121,7 +121,8 @@ test('discovery publishes rooms, water heaters and the meter manager as the whol
       { id: 'g1', type: 'NMG', name: '' },
       { id: 'h1', type: 'NMH', name: 'H', bridge: 'g1', roomId: 'r1' },
       { id: 'w1', type: 'NMW', name: '300L', bridge: 'g1', roomId: 'r2' },
-      { id: 't1', type: 'NMT', name: '', bridge: 'g1' },
+      // Intuis gives the meter manager no name: the client then uses its id.
+      { id: 't1', type: 'NMT', name: 't1', bridge: 'g1' },
     ],
   };
   const discover = (config: object) =>

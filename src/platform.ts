@@ -191,7 +191,7 @@ export class IntuisEnergyPlatform implements DynamicPlatformPlugin {
       for (const meter of home.modules.filter((m) => METER_TYPES.has(m.type))) {
         const bridge = meter.bridge ?? gateway;
         if (bridge) {
-          result.push({ target: { kind: 'module', id: meter.id, bridge }, name: `${prefix}${meter.name || 'Home meter'}`, model: 'Meter manager', meter: true });
+          result.push({ target: { kind: 'module', id: meter.id, bridge }, name: `${prefix}${meter.name && meter.name !== meter.id ? meter.name : 'Home meter'}`, model: 'Meter manager', meter: true });
         }
       }
     }
