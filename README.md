@@ -257,6 +257,7 @@ Full example:
 - **Least data:** the plugin talks only to the two Intuis hosts, over HTTPS, and sends nothing anywhere else. No telemetry.
 - **Credentials:** the password stays in your Homebridge `config.json`; tokens live in memory only. Neither is ever logged, nor are API answers. Use a password dedicated to Intuis.
 - **Transport:** HTTPS only with standard certificate checks. Redirects are refused, so the password or token can never be forwarded to another host. Response sizes are capped.
+- **Untrusted cloud data:** every answer is validated before use. Ids must be short plain ids, names and tariff codes are stripped of control characters (no forged log lines, no terminal escapes), numbers are bounded, and property-based fuzz tests feed thousands of hostile answers to every parser.
 - **Local data:** `intuis-energy.json` (energy counters, no credential), readable by the Homebridge user only.
 - **Supply chain:**
   - no runtime dependency; dev dependencies locked with exact versions in `package-lock.json`;

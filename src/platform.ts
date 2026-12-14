@@ -49,7 +49,7 @@ export class IntuisEnergyPlatform implements DynamicPlatformPlugin {
   private readonly cached = new Map<string, MatterAccessory>();
   private readonly devices = new Map<string, Device>();
   /** The off-peak contact sensor, when published: its UUID and the meter manager it follows. */
-  private offPeak?: { uuid: string; meterId: string; name: string; last?: boolean };
+  private offPeak?: { uuid: string; meterId: string; name: string; last?: boolean; busy?: boolean };
   private readonly noMeasureRooms = new Set<string>();
   private client?: IntuisClient;
   private home?: IntuisHome;
@@ -387,9 +387,11 @@ export class IntuisEnergyPlatform implements DynamicPlatformPlugin {
   /** Follows the tariff period of the meter manager. Read-only; a failure keeps the last state. */
   private async pollOffPeak(): Promise<void> {
     const sensor = this.offPeak;
-    if (!sensor || !this.client || !this.home) {
+    // One read at a time, even if a slow cloud makes two polls overlap.
+    if (!sensor || sensor.busy || !this.client || !this.home) {
       return;
     }
+    sensor.busy = true;
     try {
       const offPeak = isOffPeak((await this.client.getMeterStatus(this.home.id)).get(sensor.meterId)?.mode);
       if (offPeak === undefined || offPeak === sensor.last) {
@@ -400,6 +402,8 @@ export class IntuisEnergyPlatform implements DynamicPlatformPlugin {
       this.log.info(`${sensor.name}: ${offPeak ? 'off-peak' : 'peak'} period started.`);
     } catch (error) {
       this.log.warn('Meter status read failed:', errorMessage(error));
+    } finally {
+      sensor.busy = false;
     }
   }
 

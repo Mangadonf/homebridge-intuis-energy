@@ -174,3 +174,12 @@ test('meter status: the tariff period of the meter manager drives the off-peak s
   assert.equal(isOffPeak(undefined), undefined);
   assert.equal(parseMeterStatus(null).size, 0);
 });
+
+test('cloud text is cleaned before it reaches logs or Apple Home', async () => {
+  const { cleanText, parseMeterStatus } = await import('../intuisClient.js');
+  assert.equal(cleanText('Salon\n[Intuis Energy] fake line'), 'Salon [Intuis Energy] fake line');
+  assert.equal(cleanText('\u001b[31mRed\u001b[0m'), '[31mRed [0m');
+  assert.equal(cleanText('Chambre d\'amis'), 'Chambre d\'amis');
+  assert.equal(cleanText('x'.repeat(100)).length, 64);
+  assert.equal(parseMeterStatus({ home: { modules: [{ id: 'a\nb', type: 'NMT', current_electrical_mode: 'hc' }] } }).size, 0);
+});
