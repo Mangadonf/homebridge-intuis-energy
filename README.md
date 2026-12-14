@@ -62,6 +62,7 @@ The plugin is **read-only**. It asks Intuis for a read-only token, never sends a
 |---|---|
 | One **electrical sensor** per heated room | room consumption (all radiators of the room, summed by Intuis) |
 | One **electrical sensor** per water heater | Aqua Manager module (`NMW`) consumption |
+| One **contact sensor** "Off-peak hours" | Meter manager tariff period: **closed during off-peak hours (HC)**, open during peak hours (HP). For automations, e.g. start the water heater or charge a car in off-peak hours |
 | One **electrical meter** for the whole home | Meter manager (`NMT`, *Manager compteur*) at the electricity meter, shown by Apple Home as the home's consumption |
 | **Energy (kWh)**, cumulative | hourly (or 30 / 5 min) measures, whatever the tariff (base, peak / off-peak) |
 | **Power (W)** (optional) | average over the latest measured slot; for the whole-home meter, over the last 4 hours, because the meter manager counts whole kWh (a 1-hour average could only read 0, 1, 2… kW) |
@@ -172,6 +173,7 @@ Reading energy every 15 min (scale 1hour, 3 device(s)).
 | `lookbackHours` | integer | `36` | Window read again at each poll to catch late data (2 to 72). |
 | `exposePower` | boolean | `true` | Publish an average power (W). |
 | `exposeMeter` | boolean | `true` | Publish the meter manager (`NMT`) as the whole-home meter. |
+| `exposeOffPeak` | boolean | `true` | Publish the "Off-peak hours" contact sensor (closed in off-peak hours). Needs a meter manager on a peak / off-peak contract. |
 | `excludeRooms` | string[] | | Rooms to ignore (name or ID). |
 | `namePrefix` | string | | Prefix of the names in Apple Home, for example `Energy `. |
 | `clientId` / `clientSecret` | string | Intuis Connect app | Advanced: leave empty. |
@@ -188,6 +190,7 @@ Full example:
   "scale": "1hour",
   "exposePower": true,
   "exposeMeter": true,
+  "exposeOffPeak": true,
   "excludeRooms": ["Garage"],
   "namePrefix": "Energy "
 }
@@ -196,6 +199,7 @@ Full example:
 ## Using it in Apple Home
 
 - **Energy section:** each room and the water heater appear with their consumption, by hour, day, week and month.
+- **Off-peak hours:** the "Off-peak hours" contact sensor can trigger automations ("when Off-peak hours closes", "when it opens"). It is a sensor only: it controls nothing.
 - **No room tile:** Apple Home shows no tile for an electrical sensor behind a bridge. This is how Apple handles bridged electrical sensors, not a plugin issue.
 - **Native accessories unchanged:** keep controlling your heaters from their native Intuis accessories.
 
@@ -205,6 +209,7 @@ Full example:
 - **Tariffs:** Intuis files measures under a type that depends on your contract (`sum_energy_elec`, `$0`, `$1`, `$2`). The plugin reads them all and takes the right total, never a double count.
 - **Restarts:** counters are saved in `intuis-energy.json` in the Homebridge storage folder, so a restart neither loses nor double counts energy.
 - **Power:** average over the latest finished slot. It is not shown when the latest data is older than 24 hours.
+- **Off-peak sensor:** read from the meter manager's live status (`homestatus`) at each poll, so it follows the switch with up to `pollInterval` minutes of delay. Only published when the meter manager reports a peak / off-peak period (`hp` / `hc`). Its battery level is not used (the meter manager is usually USB powered).
 - **Rooms:** one sensor per room with a radiator (`NMH`) or relay (`NMR`), one per water heater (`NMW`), and one Matter **electrical meter** for the meter manager (`NMT`), which measures the whole home. A room that Intuis says has no measuring device is logged and no longer queried.
 
 ## Troubleshooting
@@ -216,6 +221,7 @@ Full example:
 | `Authentication refused (HTTP 400/401)` | Wrong email or password, or the account cannot get a read-only token. Run `intuis-energy-probe` to check. |
 | `Home … not found` | `homeId` does not exist. Use one of the IDs listed in the same message. |
 | `…: Intuis has no measuring device in this room` | Usually a pilot-wire room without consumption data. Add it to `excludeRooms`. |
+| `Meter status read failed: …` | Intuis cloud unreachable. The off-peak sensor keeps its last state and the next poll retries. |
 | `Energy read failed: …` | Intuis cloud unreachable or rate limiting. The next poll retries automatically. |
 
 **A sensor stays at 0 kWh.** Check with `intuis-energy-probe` that Intuis returns data for that room. Pilot-wire rooms may return nothing.
@@ -226,7 +232,7 @@ Full example:
 
 **Does it change anything on my Intuis heaters or in the Intuis app?** No. The token is read-only and the plugin only reads.
 
-**Does it replace the native Intuis HomeKit accessories?** No. It adds energy sensors only. Keep the native accessories for heating control.
+**Does it replace the native Intuis HomeKit accessories?** No. It adds energy sensors and an off-peak hours sensor only. Keep the native accessories for heating control.
 
 **Is it real time?** No. Intuis publishes measures with a delay. The plugin shows what Intuis knows.
 
@@ -242,11 +248,12 @@ Full example:
 - The read-only `read_muller` token and the water heater measures have been checked against the community documentation, not yet on many real accounts.
 - Some pilot-wire rooms report no consumption.
 - Power (W) is an average over a slot, not an instantaneous reading.
+- The off-peak sensor follows the cloud status, so it changes up to `pollInterval` minutes after the real switch.
 - The first poll only covers the last `lookbackHours`: older history is not imported into Apple Home.
 
 ## Security
 
-- **Least privilege:** read-only token (`read_muller` scope), read calls only (`homesdata`, `gethomemeasure`, `getroommeasure`). No command is ever sent to your heaters or water heater, and no HomeKit accessory is published.
+- **Least privilege:** read-only token (`read_muller` scope), read calls only (`homesdata`, `homestatus`, `gethomemeasure`, `getroommeasure`). No command is ever sent to your heaters or water heater, and no HomeKit accessory is published.
 - **Least data:** the plugin talks only to the two Intuis hosts, over HTTPS, and sends nothing anywhere else. No telemetry.
 - **Credentials:** the password stays in your Homebridge `config.json`; tokens live in memory only. Neither is ever logged, nor are API answers. Use a password dedicated to Intuis.
 - **Transport:** HTTPS only with standard certificate checks. Redirects are refused, so the password or token can never be forwarded to another host. Response sizes are capped.

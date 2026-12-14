@@ -46,6 +46,14 @@ export interface IntuisHome {
   modules: IntuisModule[];
 }
 
+/** Live status of a meter manager ("Manager compteur"). */
+export interface MeterStatus {
+  /** Current tariff period, e.g. "hp" (peak) or "hc" (off-peak). */
+  mode?: string;
+  /** Tariff subscription, e.g. "hc" (peak/off-peak) or "base". */
+  subscription?: string;
+}
+
 /** One measured slot: its start (UNIX seconds) and the energy in Wh. */
 export interface EnergySample {
   start: number;
@@ -272,6 +280,15 @@ export class IntuisClient {
   }
 
   /**
+   * Live status of the meter managers (NMT) of a home: the current tariff period and the subscription.
+   * Read-only `homestatus` call, the one the mobile app makes when it opens.
+   */
+  async getMeterStatus(homeId: string): Promise<Map<string, MeterStatus>> {
+    const data = await this.call('GET', `/api/homestatus?home_id=${encodeURIComponent(homeId)}`);
+    return parseMeterStatus(data.body);
+  }
+
+  /**
    * Energy of several rooms and modules in one call, as the mobile app does.
    * Returns the samples by target id. A target the cloud left out is absent from the map.
    */
@@ -411,3 +428,32 @@ export async function readJson(resp: Response): Promise<unknown> {
 }
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** Meter manager (NMT) status by module id, from a `homestatus` body. Anything unexpected is ignored. */
+export function parseMeterStatus(body: unknown): Map<string, MeterStatus> {
+  const result = new Map<string, MeterStatus>();
+  const home = isRecord(body) && isRecord(body.home) ? body.home : undefined;
+  const modules = home && Array.isArray(home.modules) ? home.modules : [];
+  for (const m of modules) {
+    if (!isRecord(m) || m.type !== 'NMT' || typeof m.id !== 'string') {
+      continue;
+    }
+    const text = (v: unknown) => (typeof v === 'string' && v.length > 0 && v.length <= 32 ? v.toLowerCase() : undefined);
+    result.set(m.id, { mode: text(m.current_electrical_mode), subscription: text(m.electrical_subscription) });
+  }
+  return result;
+}
+
+/** True during off-peak hours ("hc"), false during peak hours ("hp"), undefined when the period is unknown. */
+export function isOffPeak(mode: string | undefined): boolean | undefined {
+  if (mode === undefined) {
+    return undefined;
+  }
+  if (mode === 'hc' || mode.startsWith('hc_')) {
+    return true;
+  }
+  if (mode === 'hp' || mode.startsWith('hp_')) {
+    return false;
+  }
+  return undefined;
+}

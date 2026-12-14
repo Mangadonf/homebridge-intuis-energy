@@ -49,6 +49,8 @@ export interface IntuisEnergyConfig {
   exposePower?: boolean;
   /** Publish the meter manager ("Manager compteur") as the whole-home meter. */
   exposeMeter?: boolean;
+  /** Publish a contact sensor that is closed during off-peak hours (meter manager). */
+  exposeOffPeak?: boolean;
   /** Rooms (name or id) to leave out. */
   excludeRooms?: string[];
   /** Name prefix of each accessory in Apple Home. */

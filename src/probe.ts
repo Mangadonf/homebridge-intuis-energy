@@ -47,6 +47,13 @@ try {
     const label = (t: MeasureTarget) =>
       t.kind === 'room' ? home.rooms.find((r) => r.id === t.id)?.name : home.modules.find((m) => m.id === t.id)?.type === 'NMT' ? 'Meter manager (whole home)' : `${home.modules.find((m) => m.id === t.id)?.name} (water heater)`;
 
+    try {
+      for (const [id, status] of await client.getMeterStatus(home.id)) {
+        console.log(`  Meter manager ${id}: tariff period ${status.mode ?? 'unknown'}, subscription ${status.subscription ?? 'unknown'}`);
+      }
+    } catch (error) {
+      console.log(`  Meter status failed: ${(error as Error).message}`);
+    }
     console.log(`\n  Energy over the last 24 h (scale ${scale}) via gethomemeasure:`);
     let byId = new Map();
     try {

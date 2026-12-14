@@ -9,7 +9,7 @@ import fc from 'fast-check';
 import type { PlatformConfig } from 'homebridge';
 
 import { EnergyTracker } from '../energyTracker.js';
-import { MAX_RESPONSE_BYTES, MAX_SLOT_WH, parseMeasures, readJson, slotEnergy } from '../intuisClient.js';
+import { isOffPeak, MAX_RESPONSE_BYTES, MAX_SLOT_WH, parseMeasures, parseMeterStatus, readJson, slotEnergy } from '../intuisClient.js';
 import { sanitizeConfig } from '../platform.js';
 
 const RUNS = { numRuns: 2000 };
@@ -68,7 +68,7 @@ test('readJson: random bodies either parse or reject with an Error, never hang',
 
 test('sanitizeConfig: any config object is reduced to safe, bounded values', () => {
   fc.assert(
-    fc.property(fc.dictionary(fc.constantFrom('username', 'password', 'homeId', 'pollInterval', 'scale', 'lookbackHours', 'exposePower', 'exposeMeter', 'excludeRooms', 'namePrefix', 'clientId', 'clientSecret', 'debug', 'other'), fc.anything()), (raw) => {
+    fc.property(fc.dictionary(fc.constantFrom('username', 'password', 'homeId', 'pollInterval', 'scale', 'lookbackHours', 'exposePower', 'exposeMeter', 'exposeOffPeak', 'excludeRooms', 'namePrefix', 'clientId', 'clientSecret', 'debug', 'other'), fc.anything()), (raw) => {
       const c = sanitizeConfig({ platform: 'IntuisEnergy', ...raw } as PlatformConfig);
       if (c.pollInterval !== undefined) assert.ok(c.pollInterval >= 5 && c.pollInterval <= 1440);
       if (c.lookbackHours !== undefined) assert.ok(c.lookbackHours >= 2 && c.lookbackHours <= 72);
@@ -96,6 +96,21 @@ test('EnergyTracker: the cumulative counter never decreases, whatever the cloud 
         assert.ok(u.cumulativeWh >= previous);
         assert.equal(u.cumulativeWh - previous, u.deltaWh);
         previous = u.cumulativeWh;
+      }
+    }),
+    RUNS,
+  );
+});
+
+test('parseMeterStatus: arbitrary JSON never throws and only yields short lowercase strings', () => {
+  fc.assert(
+    fc.property(fc.jsonValue(), (body) => {
+      for (const s of parseMeterStatus({ home: { modules: [body, { id: 'x', type: 'NMT', current_electrical_mode: body }] } }).values()) {
+        for (const v of [s.mode, s.subscription]) {
+          if (v !== undefined) assert.ok(typeof v === 'string' && v.length <= 32 && v === v.toLowerCase());
+        }
+        const o = isOffPeak(s.mode);
+        assert.ok(o === undefined || typeof o === 'boolean');
       }
     }),
     RUNS,
