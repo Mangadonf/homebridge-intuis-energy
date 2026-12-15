@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.0 (2026-12-15)
 
 - **Settings and Support tabs** in the Homebridge UI plugin settings, like UniFi Protect Alarm: **Settings** shows the usual configuration form, **Support** a short user guide in coloured sections (getting started with numbered steps, using it in Apple Home, settings explained, troubleshooting table) and links to the README, changelog, issues and security policy. The logo and the installed version are shown at the top; the logo ships with the plugin, no image is loaded from the internet. Static page only: no server script, no new dependency, no network request.
 
