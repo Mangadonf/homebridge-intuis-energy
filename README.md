@@ -10,6 +10,7 @@
 
 [![CodeQL](https://img.shields.io/github/actions/workflow/status/Mangadonf/homebridge-intuis-energy/codeql.yml?branch=main&style=for-the-badge&labelColor=555&logo=github&logoColor=white&label=CodeQL)](https://github.com/Mangadonf/homebridge-intuis-energy/actions/workflows/codeql.yml)
 [![OpenSSF Scorecard](https://img.shields.io/ossf-scorecard/github.com/Mangadonf/homebridge-intuis-energy?style=for-the-badge&labelColor=555&label=OpenSSF%20Scorecard)](https://scorecard.dev/viewer/?uri=github.com/Mangadonf/homebridge-intuis-energy)
+[![OpenSSF Best Practices](https://img.shields.io/cii/level/18218?style=for-the-badge&labelColor=555&label=OpenSSF%20Best%20Practices)](https://www.bestpractices.dev/projects/18218)
 
 ## See how much electricity your Intuis heaters and water heater use, right in Apple Home, with [Homebridge](https://homebridge.io).
 
