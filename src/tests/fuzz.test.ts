@@ -30,6 +30,7 @@ test('parseMeasures: arbitrary JSON never throws and yields aligned, finite samp
     fc.property(fc.jsonValue(), fc.constantFrom(300, 1800, 3600), (measures, step) => {
       for (const s of parseMeasures(measures, step)) {
         assert.ok(Number.isFinite(s.start) && Number.isFinite(s.wh));
+        assert.ok(s.start >= 0);
         assert.equal(s.start % step, 0);
       }
     }),

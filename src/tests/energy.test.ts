@@ -183,3 +183,8 @@ test('cloud text is cleaned before it reaches logs or Apple Home', async () => {
   assert.equal(cleanText('x'.repeat(100)).length, 64);
   assert.equal(parseMeterStatus({ home: { modules: [{ id: 'a\nb', type: 'NMT', current_electrical_mode: 'hc' }] } }).size, 0);
 });
+
+test('parseMeasures ignores slots before 1970 (found by fuzzing: {"-1":[0]})', () => {
+  assert.deepEqual(parseMeasures({ '-1': [0, null, null, null], '3600': [5, null, null, null] }, 300), [{ start: 3600, wh: 5 }]);
+  assert.deepEqual(parseMeasures([{ beg_time: -3600, step_time: 3600, value: [[1], [2]] }], 3600), [{ start: 0, wh: 2 }]);
+});
