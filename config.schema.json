@@ -2,6 +2,7 @@
   "pluginAlias": "IntuisEnergy",
   "pluginType": "platform",
   "singular": true,
+  "customUi": true,
   "headerDisplay": "<p align=\"center\"><img src=\"https://raw.githubusercontent.com/Mangadonf/homebridge-intuis-energy/main/images/logo.png\" alt=\"Intuis Energy logo\" width=\"120\"></p>\n\nBrings the electricity consumption of **Intuis** (Muller Intuitiv with Netatmo) heaters and water heaters into Apple Home over **Matter** (iOS 27+). Read-only: the native Intuis HomeKit integration is left untouched. See the [README](https://github.com/Mangadonf/homebridge-intuis-energy#readme).",
   "footerDisplay": "Matter must be enabled on the bridge running this plugin. Recommended: its own child bridge with Matter enabled.",
   "schema": {

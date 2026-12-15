@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Plugin settings in the Homebridge UI now have two tabs: **Settings** (the usual form) and **Support** (a user guide: getting started, what appears in Apple Home, settings explained, troubleshooting, help links). The page is static: no server script, no extra dependency, no network request of its own.
+
 ## 0.1.1 (2026-12-15)
 
 First release published by the CI workflow with npm trusted publishing and provenance.

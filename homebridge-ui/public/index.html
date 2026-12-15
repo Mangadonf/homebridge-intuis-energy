@@ -1,0 +1,105 @@
+<!--
+  Homebridge Intuis Energy: settings page shown by the Homebridge UI.
+
+  Two tabs. "Settings" shows the standard form that the Homebridge UI builds from config.schema.json,
+  "Support" shows the user guide. The page is static: no server script, no request of its own, no
+  data from the network written into the page. Its only script is settings.js, next to this file.
+-->
+<style>
+  .ie-logo { width: 96px; height: 96px; }
+  .ie-tabs .btn { flex: 1 1 0; }
+  .ie-guide h5 { margin-top: 1.5rem; }
+  .ie-guide h6 { margin-top: 1rem; font-weight: 600; }
+  .ie-guide pre { white-space: pre-wrap; word-break: break-word; padding: .5rem .75rem; border-radius: .25rem; background: rgba(127, 127, 127, .12); }
+  .ie-guide td, .ie-guide th { vertical-align: top; }
+</style>
+
+<div class="text-center mb-2">
+  <img class="ie-logo" src="https://raw.githubusercontent.com/Mangadonf/homebridge-intuis-energy/main/images/logo.png" alt="Intuis Energy logo">
+  <p class="small mb-2">Electricity consumption of <strong>Intuis</strong> heaters and water heaters in Apple Home, over <strong>Matter</strong>. Read-only: the native Intuis HomeKit integration is left untouched.</p>
+</div>
+
+<div class="btn-group w-100 mb-3 ie-tabs" role="tablist" aria-label="Plugin settings sections">
+  <button type="button" class="btn btn-primary" id="tabSettings" role="tab" aria-controls="pageSettings" aria-selected="true">Settings</button>
+  <button type="button" class="btn btn-outline-primary" id="tabSupport" role="tab" aria-controls="pageSupport" aria-selected="false">Support</button>
+</div>
+
+<div id="pageSettings" role="tabpanel" aria-labelledby="tabSettings">
+  <p class="small text-muted mb-2">Matter must be enabled on the bridge running this plugin. Recommended: its own child bridge with Matter enabled. Open the <strong>Support</strong> tab for the step-by-step guide.</p>
+</div>
+
+<div id="pageSupport" class="ie-guide" role="tabpanel" aria-labelledby="tabSupport" hidden>
+
+  <h5 class="mt-0">Getting started</h5>
+  <ol>
+    <li><strong>Check the requirements:</strong> Homebridge 2.5 or later with <strong>Matter enabled</strong> on the bridge that runs the plugin, Node.js 20, 22, 24 or 26, and iOS / iPadOS / macOS 27 or later with a home hub (HomePod or Apple TV).</li>
+    <li><strong>Enter your Intuis Connect email and password</strong> in the Settings tab, then save. The password is only used to get a read-only token from Intuis and is never logged.</li>
+    <li><strong>Run the plugin in its own child bridge, with Matter enabled</strong> (recommended): in Homebridge, open the plugin's <em>Bridge Settings</em>, turn the child bridge on and enable Matter for it. Then restart.</li>
+    <li><strong>Check the log.</strong> At startup the plugin lists the home and one line per device, for example:
+      <pre>Home "Maison" (homeId 5f…), read-only Intuis connection.
+Device: Living room (Radiators (2))
+Device: Utility room (Water heater)
+Device: Home meter (Meter manager)
+Reading energy every 15 min (scale 1hour, 3 device(s)).</pre>
+    </li>
+    <li><strong>Add the Matter bridge to Apple Home:</strong> in the Home app, <em>+ › Add Accessory</em>, then scan the child bridge's <strong>Matter</strong> QR code (shown in the Homebridge UI and in the log, with a manual pairing code).</li>
+    <li>The sensors appear in <strong>Home › Energy</strong>. The first poll only covers the last hours, then the history builds up poll after poll.</li>
+  </ol>
+
+  <h5>What you get in Apple Home</h5>
+  <ul>
+    <li>One <strong>electrical sensor</strong> per heated room and one per water heater, with the energy used (kWh) and, if enabled, an average power (W).</li>
+    <li>One <strong>electrical meter</strong> "Home meter" for the Intuis meter manager (<em>Manager compteur</em>), shown as the consumption of the whole home.</li>
+    <li>One <strong>"Off-peak hours"</strong> contact sensor: closed during off-peak hours (HC), open during peak hours (HP). Use it in automations, for example to start a device in off-peak hours. It controls nothing.</li>
+    <li>Apple Home shows no room tile for a bridged electrical sensor: look in the Energy section. This is how Apple handles them, not a plugin issue.</li>
+    <li>Keep controlling your heaters from their native Intuis accessories: this plugin only adds sensors.</li>
+  </ul>
+
+  <h5>Settings explained</h5>
+  <table class="table table-sm small">
+    <tbody>
+      <tr><th scope="row">Home ID</th><td>Only if the account has several homes. The IDs are listed in the log at startup.</td></tr>
+      <tr><th scope="row">Polling interval</th><td>Minutes between two reads of the Intuis cloud (5 to 1440, default 15).</td></tr>
+      <tr><th scope="row">Measure resolution</th><td>1 hour (recommended), 30 or 5 minutes.</td></tr>
+      <tr><th scope="row">Catch-up window</th><td>Intuis data arrives late, from minutes to about a day. Each poll reads this window again and counts late data once (default 36 hours).</td></tr>
+      <tr><th scope="row">Average power</th><td>Average over the latest measured slot, not an instantaneous reading. For the home meter, over the last 4 hours.</td></tr>
+      <tr><th scope="row">Rooms to ignore</th><td>Room names or IDs, for example a pilot-wire room that reports no consumption.</td></tr>
+      <tr><th scope="row">Name prefix</th><td>Added in front of each room name in Apple Home, for example <code>Energy </code>.</td></tr>
+      <tr><th scope="row">Client ID / secret</th><td>Advanced: leave empty.</td></tr>
+    </tbody>
+  </table>
+
+  <h5>Troubleshooting</h5>
+  <table class="table table-sm small">
+    <thead><tr><th scope="col">Log message</th><th scope="col">Cause and fix</th></tr></thead>
+    <tbody>
+      <tr><td><code>Missing "username" or "password"</code></td><td>Fill in both fields in the Settings tab.</td></tr>
+      <tr><td><code>Matter is not enabled on this bridge…</code></td><td>Enable Matter on the bridge or child bridge that runs the plugin, then restart.</td></tr>
+      <tr><td><code>Authentication refused (HTTP 400/401)</code></td><td>Wrong email or password. Fix the settings and restart. A refused login is retried only once an hour, so the Intuis account is never locked.</td></tr>
+      <tr><td><code>Startup failed: …. Retrying in N min.</code></td><td>No network or Intuis cloud down. The plugin retries on its own after 1, 5, 15, then every 30 minutes.</td></tr>
+      <tr><td><code>Home … not found</code></td><td>The Home ID does not exist. Use one of the IDs listed in the same message.</td></tr>
+      <tr><td><code>Intuis has no measuring device in this room</code></td><td>Usually a pilot-wire room without consumption data. Add it to <em>Rooms to ignore</em>.</td></tr>
+      <tr><td><code>Energy read failed</code> / <code>Meter status read failed</code></td><td>Intuis cloud unreachable or rate limiting. The next poll retries automatically.</td></tr>
+    </tbody>
+  </table>
+  <p class="small"><strong>A sensor stays at 0 kWh:</strong> check that the Intuis app shows consumption for that room. Pilot-wire rooms may return nothing. To check the Intuis cloud from a terminal, see <a href="https://github.com/Mangadonf/homebridge-intuis-energy#step-1-check-your-intuis-account" target="_blank" rel="noopener noreferrer">intuis-energy-probe</a>.</p>
+
+  <h5>Good to know</h5>
+  <ul class="small">
+    <li><strong>Not real time:</strong> Intuis publishes measures with a delay. The plugin shows what Intuis knows.</li>
+    <li><strong>Per room, not per radiator:</strong> Intuis measures per room.</li>
+    <li><strong>Read-only:</strong> read-only token, read calls only. Nothing is ever changed on your heaters or in the Intuis app.</li>
+    <li>Figures come from the Intuis cloud and may differ from your electricity meter: use your supplier's bill as the reference.</li>
+  </ul>
+
+  <h5>Help and links</h5>
+  <ul>
+    <li><a href="https://github.com/Mangadonf/homebridge-intuis-energy#readme" target="_blank" rel="noopener noreferrer">Full documentation (README)</a></li>
+    <li><a href="https://github.com/Mangadonf/homebridge-intuis-energy/issues" target="_blank" rel="noopener noreferrer">Report a bug or ask a question</a>: enable <em>Debug logging</em>, reproduce, and attach the relevant log lines after removing your email, home and room names.</li>
+    <li><a href="https://github.com/Mangadonf/homebridge-intuis-energy/security/policy" target="_blank" rel="noopener noreferrer">Report a security issue privately</a> (please do not open a public issue)</li>
+    <li><a href="https://github.com/Mangadonf/homebridge-intuis-energy/blob/main/CHANGELOG.md" target="_blank" rel="noopener noreferrer">Release notes</a></li>
+  </ul>
+  <p class="small text-muted mb-3">Independent project, not affiliated with Intuis, Muller, Netatmo or Apple. MIT license.</p>
+</div>
+
+<script src="settings.js"></script>
