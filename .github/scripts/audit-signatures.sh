@@ -51,6 +51,8 @@ status=0
 run || status=$?
 if [ "$status" -eq 2 ]; then
   echo "::warning::Attestation check failed, running it again on a warm Sigstore cache (sigstore/sigstore-js#1752)"
-  run || exit 1
+  # The second run decides alone: verified means success, anything else is a failure.
+  run && exit 0
+  exit 1
 fi
 exit "$status"
