@@ -283,7 +283,7 @@ npm ci
 npm test
 ```
 
-`npm test` compiles the TypeScript sources (`src/`) and runs the tests (`node --test`, with `fast-check` property-based fuzz tests in `src/test/fuzz.test.ts`).
+`npm test` compiles the TypeScript sources (`src/`) and runs the tests (`node --test`, with `fast-check` property-based fuzz tests in `src/tests/fuzz.test.ts`).
 
 To try local changes in Homebridge, run `npm pack`, then `npm install ./homebridge-intuis-energy-<version>.tgz` in your Homebridge storage directory.
 
