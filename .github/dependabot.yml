@@ -16,3 +16,8 @@ updates:
     cooldown:
       default-days: 7
     versioning-strategy: increase
+    ignore:
+      # @types/node follows the oldest Node.js line the plugin supports, not the newest:
+      # types from a newer Node.js would let code use APIs that older supported versions lack.
+      - dependency-name: '@types/node'
+        update-types: ['version-update:semver-major']
