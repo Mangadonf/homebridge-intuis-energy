@@ -5,7 +5,7 @@ import type { API, DynamicPlatformPlugin, Logging, MatterAccessory, PlatformAcce
 
 import { EnergyTracker, type TrackerState } from './energyTracker.js';
 import { type EnergySample, IntuisApiError, IntuisClient, type IntuisHome, isOffPeak, type MeasureTarget } from './intuisClient.js';
-import { type IntuisEnergyConfig, MATTER_LABEL_MAX, PLATFORM_NAME, PLUGIN_NAME, SCALE_SECONDS } from './settings.js';
+import { type IntuisEnergyConfig, MATTER_LABEL_MAX, PLATFORM_NAME, PLUGIN_NAME, PLUGIN_VERSION, SCALE_SECONDS } from './settings.js';
 
 /** getroommeasure error: "There is no relay thermostat device in this room". */
 const NO_MEASURE_DEVICE_CODE = 21;
@@ -293,7 +293,7 @@ export class IntuisEnergyPlatform implements DynamicPlatformPlugin {
         manufacturer: 'Intuis',
         model,
         serialNumber: target.id.slice(0, 32),
-        firmwareRevision: '0.1.0',
+        firmwareRevision: PLUGIN_VERSION,
         context: { kind: target.kind, id: target.id, homeId: home.id },
         clusters,
       });
@@ -312,7 +312,7 @@ export class IntuisEnergyPlatform implements DynamicPlatformPlugin {
         manufacturer: 'Intuis',
         model: 'Off-peak hours',
         serialNumber: `${offPeak.meterId}`.slice(0, 32),
-        firmwareRevision: '0.1.0',
+        firmwareRevision: PLUGIN_VERSION,
         context: { kind: 'module', id: offPeak.meterId, homeId: home.id },
         clusters: { booleanState: { stateValue: offPeak.offPeak } },
       });
