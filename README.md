@@ -128,7 +128,7 @@ npm install -g homebridge-intuis-energy
 
 ## Step 3: configure
 
-Fill in your Intuis Connect email and password in the plugin settings.
+Fill in your Intuis Connect email and password in the plugin settings (**Settings** tab). The **Support** tab of the same window has a short user guide.
 
 **Recommended: run the plugin in its own child bridge, with Matter enabled.** In `config.json`:
 

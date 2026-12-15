@@ -1,0 +1,163 @@
+<!-- homebridge-intuis-energy: plugin settings page in the Homebridge UI.
+     "Settings" shows the standard form built from config.schema.json; "Support" shows this static user guide.
+     Static content only: no external script, no inline event handler. The tab logic is in ui.js. -->
+<style>
+  [hidden] { display: none !important; }
+
+  .iea-header { text-align: center; margin-bottom: 1rem; }
+  .iea-header img { width: 110px; height: 110px; }
+  .iea-header h4 { margin: 0.5rem 0 0.15rem; font-weight: 600; }
+  .iea-header p { margin: 0; opacity: 0.75; font-size: 0.9rem; }
+  .iea-version { display: inline-block; margin-top: 0.4rem; padding: 0.1rem 0.6rem; border-radius: 1rem; font-size: 0.75rem; font-family: monospace;
+    background: rgba(242, 129, 48, 0.15); color: #e07a1f; }
+
+  .iea-card { border-left: 4px solid var(--iea-accent); background: var(--iea-tint); border-radius: 0.5rem; padding: 0.9rem 1.1rem; margin-bottom: 1rem; }
+  .iea-card > h5 { color: var(--iea-accent); font-weight: 600; margin-bottom: 0.6rem; }
+  .iea-card p:last-child, .iea-card ul:last-child, .iea-card ol:last-child { margin-bottom: 0; }
+  .iea-blue   { --iea-accent: #2f7fe6; --iea-tint: rgba(47, 127, 230, 0.08); }
+  .iea-green  { --iea-accent: #2e9d5b; --iea-tint: rgba(46, 157, 91, 0.08); }
+  .iea-purple { --iea-accent: #8a5cd6; --iea-tint: rgba(138, 92, 214, 0.08); }
+  .iea-orange { --iea-accent: #e07a1f; --iea-tint: rgba(224, 122, 31, 0.08); }
+  .iea-grey   { --iea-accent: #7a8794; --iea-tint: rgba(122, 135, 148, 0.08); }
+
+  .iea-intro { font-size: 0.95rem; }
+
+  .iea-steps { counter-reset: iea-step; list-style: none; padding-left: 0; }
+  .iea-steps > li { counter-increment: iea-step; position: relative; padding-left: 2.2rem; margin-bottom: 0.9rem; }
+  .iea-steps > li::before { content: counter(iea-step); position: absolute; left: 0; top: 0; width: 1.6rem; height: 1.6rem; border-radius: 50%;
+    background: var(--iea-accent); color: #fff; font-weight: 600; font-size: 0.85rem; display: flex; align-items: center; justify-content: center; }
+  .iea-steps > li > strong:first-child { display: inline-block; margin-bottom: 0.2rem; }
+  .iea-steps ul { padding-left: 1.1rem; margin-bottom: 0.3rem; }
+
+  .iea-note { border-radius: 0.4rem; padding: 0.5rem 0.75rem; margin-top: 0.6rem; font-size: 0.9rem; background: rgba(224, 122, 31, 0.12); }
+
+  .iea-card code { font-size: 0.82rem; padding: 0.05rem 0.3rem; border-radius: 0.25rem; background: rgba(127, 127, 127, 0.15); color: inherit; }
+
+  .iea-table { width: 100%; font-size: 0.88rem; border-collapse: collapse; margin-bottom: 0.5rem; }
+  .iea-table th, .iea-table td { padding: 0.4rem 0.5rem; border-bottom: 1px solid rgba(127, 127, 127, 0.2); vertical-align: top; text-align: left; }
+  .iea-table th { font-weight: 600; opacity: 0.8; }
+
+  .iea-card details { margin-top: 0.5rem; }
+  .iea-card summary { cursor: pointer; font-weight: 600; }
+  .iea-card details > p { margin: 0.4rem 0 0 1rem; }
+
+  .iea-links { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+  .iea-links a { flex: 1 1 10rem; text-align: center; }
+
+  .iea-footer { text-align: center; font-size: 0.8rem; opacity: 0.6; margin-top: 0.5rem; }
+</style>
+
+<div class="iea-header">
+  <img src="logo.png" alt="Intuis Energy logo">
+  <h4>Intuis Energy</h4>
+  <p>The electricity used by your Intuis heaters and water heaters, in Apple Home</p>
+  <span class="iea-version" id="pluginVersion" hidden></span>
+</div>
+
+<div id="menuWrapper" class="btn-group w-100 mb-3" role="group" aria-label="Plugin settings menu" hidden>
+  <button type="button" class="btn btn-primary" id="menuSettings" aria-pressed="true">Settings</button>
+  <button type="button" class="btn btn-outline-primary" id="menuSupport" aria-pressed="false" aria-controls="pageSupport">Support</button>
+</div>
+
+<div id="pageSupport" hidden>
+  <p class="iea-intro">
+    This plugin brings the <strong>electricity consumption</strong> of Intuis heaters and water heaters (Muller Intuitiv with Netatmo) into
+    <strong>Apple Home's Energy section</strong>, over <strong>Matter</strong> (iOS 27 or later). It is <strong>read-only</strong>: it reads the Intuis cloud
+    with a read-only token, sends no command to your heaters and leaves the native Intuis HomeKit accessories untouched. Keep using those for heating control.
+  </p>
+
+  <section class="iea-card iea-blue">
+    <h5>Getting started</h5>
+    <ol class="iea-steps">
+      <li>
+        <strong>Check the requirements</strong>
+        <ul>
+          <li>Homebridge <strong>2.5 or later</strong>, Node.js 20, 22, 24 or 26.</li>
+          <li>iOS, iPadOS or macOS <strong>27 or later</strong>, and a home hub (HomePod or Apple TV).</li>
+          <li>An <strong>Intuis Connect</strong> (or Muller Intuitiv) account with connected radiators, a water heater or a meter manager.</li>
+        </ul>
+      </li>
+      <li>
+        <strong>Configure the plugin</strong>
+        <ul>
+          <li>In the <strong>Settings</strong> tab, enter your <strong>Intuis Connect email</strong> and <strong>password</strong>, then save. The password is only used to get a read-only token and is never logged.</li>
+          <li>Run the plugin in a <strong>child bridge with Matter enabled</strong> (plugin menu → Bridge Settings): Apple Home shows energy only for Matter devices.</li>
+          <li>Restart and check the log for <code>read-only Intuis connection</code>, one <code>Device:</code> line per room or water heater, and <code>Reading energy every 15 min</code>.</li>
+        </ul>
+      </li>
+      <li>
+        <strong>Add the Matter bridge to Apple Home</strong>
+        <ul>
+          <li>In the Home app: <strong>+ → Add Accessory</strong>, then scan the child bridge's <strong>Matter</strong> QR code (shown in the Homebridge UI and in the log, with a manual pairing code).</li>
+          <li>The sensors appear in <strong>Home → Energy</strong>.</li>
+        </ul>
+      </li>
+    </ol>
+    <div class="iea-note">Intuis publishes its measures late, from tens of minutes to about a day. The first poll covers only the last hours; the history then builds up poll after poll.</div>
+  </section>
+
+  <section class="iea-card iea-green">
+    <h5>Using it in Apple Home</h5>
+    <ul>
+      <li><strong>One electrical sensor per heated room</strong> (Intuis measures per room, not per radiator) and <strong>one per water heater</strong>, with the energy used (kWh) and an average power (W).</li>
+      <li><strong>Home meter:</strong> the Intuis meter manager (<em>Manager compteur</em>) appears as the consumption of the whole home.</li>
+      <li><strong>Off-peak hours:</strong> a contact sensor, closed during off-peak hours (HC) and open during peak hours (HP), for automations such as "when off-peak hours start". It controls nothing.</li>
+      <li><strong>No room tile:</strong> Apple Home shows no tile for a bridged electrical sensor. Look in the Energy section: this is how Apple handles them, not a plugin issue.</li>
+    </ul>
+  </section>
+
+  <section class="iea-card iea-purple">
+    <h5>Settings explained</h5>
+    <table class="iea-table">
+      <tbody>
+        <tr><th>Home ID</th><td>Only if the account has several homes. The IDs are listed in the log at startup.</td></tr>
+        <tr><th>Polling</th><td>Interval (5 to 1440 minutes, default 15), measure resolution (1 hour recommended) and catch-up window: each poll reads the last hours again, so late data is still counted, once.</td></tr>
+        <tr><th>Average power</th><td>Average over the latest measured slot, not an instantaneous reading. For the home meter, over the last 4 hours.</td></tr>
+        <tr><th>Devices</th><td>Turn the home meter and the off-peak hours sensor on or off, add a name prefix, or ignore rooms (for example a pilot-wire room with no consumption data).</td></tr>
+        <tr><th>Advanced</th><td>Leave the client ID and secret empty. Debug logging details each poll.</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section class="iea-card iea-orange">
+    <h5>Troubleshooting</h5>
+    <table class="iea-table">
+      <thead><tr><th>Log message</th><th>What to do</th></tr></thead>
+      <tbody>
+        <tr><td><code>Missing "username" or "password"</code></td><td>Fill in both fields in the Settings tab.</td></tr>
+        <tr><td><code>Matter is not enabled on this bridge</code></td><td>Enable Matter on the bridge or child bridge that runs the plugin, then restart.</td></tr>
+        <tr><td><code>Authentication refused (HTTP 400/401)</code></td><td>Wrong email or password. Fix them and restart. A refused login is retried only once an hour, so the Intuis account is never locked.</td></tr>
+        <tr><td><code>Startup failed: … Retrying in N min.</code></td><td>No network or Intuis cloud down. The plugin retries on its own after 1, 5, 15, then every 30 minutes.</td></tr>
+        <tr><td><code>Home … not found</code></td><td>The Home ID does not exist. Use one of the IDs listed in the same message.</td></tr>
+        <tr><td><code>Intuis has no measuring device in this room</code></td><td>Usually a pilot-wire room without consumption data. Add it to the rooms to ignore.</td></tr>
+        <tr><td><code>Energy read failed</code></td><td>Intuis cloud unreachable or rate limiting. The next poll retries automatically.</td></tr>
+      </tbody>
+    </table>
+    <details>
+      <summary>A sensor stays at 0 kWh</summary>
+      <p>Check in the Intuis app that this room shows a consumption. Pilot-wire rooms may report nothing. The <code>intuis-energy-probe</code> tool described in the documentation shows what the Intuis cloud returns.</p>
+    </details>
+    <details>
+      <summary>The figures differ from my electricity meter</summary>
+      <p>They come from the Intuis cloud, which measures the heaters and water heaters, with a delay. Use your supplier's bill as the reference.</p>
+    </details>
+    <details>
+      <summary>Reporting a bug</summary>
+      <p>Turn on <strong>Debug logging</strong>, reproduce the problem and attach the relevant log lines to an issue. Remove your email, home and room names first. Report security issues privately, as described in the security policy.</p>
+    </details>
+  </section>
+
+  <section class="iea-card iea-grey">
+    <h5>Links</h5>
+    <div class="iea-links">
+      <a class="btn btn-sm btn-outline-secondary" href="https://github.com/Mangadonf/homebridge-intuis-energy#readme" target="_blank" rel="noopener noreferrer">Documentation</a>
+      <a class="btn btn-sm btn-outline-secondary" href="https://github.com/Mangadonf/homebridge-intuis-energy/blob/main/CHANGELOG.md" target="_blank" rel="noopener noreferrer">Changelog</a>
+      <a class="btn btn-sm btn-outline-secondary" href="https://github.com/Mangadonf/homebridge-intuis-energy/issues" target="_blank" rel="noopener noreferrer">Report a bug</a>
+      <a class="btn btn-sm btn-outline-secondary" href="https://github.com/Mangadonf/homebridge-intuis-energy/security/policy" target="_blank" rel="noopener noreferrer">Security policy</a>
+    </div>
+  </section>
+
+  <p class="iea-footer">Not affiliated with Intuis, Muller, Netatmo or Apple.</p>
+</div>
+
+<script src="ui.js"></script>
