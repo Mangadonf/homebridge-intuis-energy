@@ -1,8 +1,11 @@
 # Changelog
 
-## Unreleased
+## 0.1.1 (2026-12-15)
+
+First release published by the CI workflow with npm trusted publishing and provenance.
 
 - Energy slots dated before 1970 in a cloud answer are now ignored instead of being tracked at a negative time (found by the fuzz tests).
+- Accessories report the plugin version as their firmware revision, taken from one constant that a test keeps in step with `package.json`.
 
 ## 0.1.0 (2026-12-15)
 

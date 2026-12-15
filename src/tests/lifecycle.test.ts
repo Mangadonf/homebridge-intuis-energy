@@ -81,3 +81,10 @@ test('a refused login is retried only once an hour and points at the credentials
   run.api.emit('shutdown');
   assert.ok(!run.lines.join('\n').includes('secret-password'));
 });
+
+test('the version shown on accessories matches package.json', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const { PLUGIN_VERSION } = await import('../settings.js');
+  const pkg = JSON.parse(await readFile(new URL('../../package.json', import.meta.url), 'utf8')) as { version: string };
+  assert.equal(PLUGIN_VERSION, pkg.version);
+});
