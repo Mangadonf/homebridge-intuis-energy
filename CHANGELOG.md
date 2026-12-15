@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Energy slots dated before 1970 in a cloud answer are now ignored instead of being tracked at a negative time (found by the fuzz tests).
+
 ## 0.1.0 (2026-12-15)
 
 First stable release, tested on a real Intuis account (Homebridge 2.5.1, Node 26, 10 heated rooms, 2 water heaters, meter manager).

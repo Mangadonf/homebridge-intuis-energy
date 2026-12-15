@@ -386,7 +386,8 @@ export function slotEnergy(columns: unknown[]): number | undefined {
 export function parseMeasures(measures: unknown, step: number): EnergySample[] {
   const bySlot = new Map<number, number>();
   const add = (ts: number, columns: unknown) => {
-    if (!Number.isFinite(ts) || !Array.isArray(columns)) {
+    // A slot before 1970 cannot be real: refuse it rather than track a negative time.
+    if (!Number.isFinite(ts) || ts < 0 || !Array.isArray(columns)) {
       return;
     }
     const wh = slotEnergy(columns);
