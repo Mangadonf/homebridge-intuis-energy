@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Plugin settings in the Homebridge UI now have two tabs: **Settings** (the usual form) and **Support** (a user guide: getting started, what appears in Apple Home, settings explained, troubleshooting, help links). The page is static: no server script, no extra dependency, no network request of its own.
+- **Settings and Support tabs** in the Homebridge UI plugin settings, like UniFi Protect Alarm: **Settings** shows the usual configuration form, **Support** a short user guide in coloured sections (getting started with numbered steps, using it in Apple Home, settings explained, troubleshooting table) and links to the README, changelog, issues and security policy. The logo and the installed version are shown at the top; the logo ships with the plugin, no image is loaded from the internet. Static page only: no server script, no new dependency, no network request.
 
 ## 0.1.1 (2026-12-15)
 
