@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+Security hardening from a full code review.
+
+- **A refused password is no longer retried on every call.** When the Intuis token expired and the password had changed, one poll sent a new password login per room (about a dozen failed logins every 15 minutes), which could get the Intuis account locked. After a refusal, no password login is sent again for an hour; restarting Homebridge after fixing the password tries again at once.
+- Error messages from the Intuis cloud are cleaned of control characters before they reach the log, like every other cloud text.
+- The saved energy counters are checked when they are read back from disk: a damaged file can no longer make a counter NaN or negative.
+- The token lifetime announced by the cloud is kept between 5 minutes and 24 hours.
+- Only the known measure scales are accepted, also in `intuis-energy-probe` (no inherited key such as `constructor`).
+
 ## 0.2.0 (2026-12-15)
 
 - **Settings and Support tabs** in the Homebridge UI plugin settings, like UniFi Protect Alarm: **Settings** shows the usual configuration form, **Support** a short user guide in coloured sections (getting started with numbered steps, using it in Apple Home, settings explained, troubleshooting table) and links to the README, changelog, issues and security policy. The logo and the installed version are shown at the top; the logo ships with the plugin, no image is loaded from the internet. Static page only: no server script, no new dependency, no network request.

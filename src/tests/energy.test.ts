@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { EnergyTracker } from '../energyTracker.js';
-import { IntuisClient, parseMeasures, slotEnergy } from '../intuisClient.js';
+import { IntuisClient, parseMeasures, scaleSeconds, slotEnergy } from '../intuisClient.js';
 
 test('slotEnergy takes max(total, sum of tariffs) and ignores nulls', () => {
   assert.equal(slotEnergy([null, null, 14245, 7694]), 21939);
@@ -187,4 +187,60 @@ test('cloud text is cleaned before it reaches logs or Apple Home', async () => {
 test('parseMeasures ignores slots before 1970 (found by fuzzing: {"-1":[0]})', () => {
   assert.deepEqual(parseMeasures({ '-1': [0, null, null, null], '3600': [5, null, null, null] }, 300), [{ start: 3600, wh: 5 }]);
   assert.deepEqual(parseMeasures([{ beg_time: -3600, step_time: 3600, value: [[1], [2]] }], 3600), [{ start: 0, wh: 2 }]);
+});
+
+test('a refused password is sent once, not once per room: the Intuis account cannot get locked by a poll', async () => {
+  let passwordLogins = 0;
+  let first = true;
+  const fetchImpl = (async (url: string | URL, init?: RequestInit) => {
+    if (String(url).endsWith('/oauth2/token')) {
+      const params = new URLSearchParams(String(init?.body));
+      if (params.get('grant_type') === 'password') {
+        passwordLogins++;
+      }
+      if (first) {
+        first = false;
+        // A token that expires at once, so the next call has to log in again.
+        return new Response(JSON.stringify({ access_token: 'tok', expires_in: 0 }), { status: 200 });
+      }
+      return new Response('{"error":"invalid_grant"}', { status: 400 });
+    }
+    return new Response('{}', { status: 200 });
+  }) as typeof fetch;
+  const log = { debug() {}, info() {}, warn() {}, error() {} };
+  const client = new IntuisClient({ username: 'u', password: 'p', log, fetchImpl });
+  await client.login();
+  // Force the expiry (the lifetime is clamped to a sane minimum).
+  (client as unknown as { expiresAt: number }).expiresAt = 0;
+  for (let room = 0; room < 10; room++) {
+    await assert.rejects(client.getRoomEnergy('h1', `r${room}`, '1hour', 0, 3600), /Authentication refused \(HTTP 400\)/);
+  }
+  assert.equal(passwordLogins, 2);
+});
+
+test('cloud error messages are cleaned before they reach the log', async () => {
+  const fetchImpl = (async (url: string | URL) => {
+    if (String(url).endsWith('/oauth2/token')) {
+      return new Response(JSON.stringify({ access_token: 'tok', expires_in: 3600 }), { status: 200 });
+    }
+    return new Response(JSON.stringify({ error: { code: 9, message: 'bad\n[Homebridge] forged line' } }), { status: 400 });
+  }) as typeof fetch;
+  const log = { debug() {}, info() {}, warn() {}, error() {} };
+  const client = new IntuisClient({ username: 'u', password: 'p', log, fetchImpl });
+  await assert.rejects(client.getHomes(), (error: Error) => !/[\n\r]/.test(error.message) && error.message.includes('forged line'));
+});
+
+test('a damaged state file never makes the counter NaN or negative', () => {
+  const tracker = new EnergyTracker({ baseWh: 100, slots: { '3600': 50, '7200': 'x', '-1': 5, toString: 7, '10800': -3 } as never }, 86400);
+  assert.equal(tracker.cumulativeWh, 150);
+  assert.equal(new EnergyTracker({ baseWh: Number.NaN, slots: {} }, 86400).cumulativeWh, 0);
+  assert.equal(new EnergyTracker({ baseWh: -5, slots: {} }, 86400).cumulativeWh, 0);
+  assert.equal(new EnergyTracker('garbage' as never, 86400).cumulativeWh, 0);
+  assert.equal(new EnergyTracker({ baseWh: 1, slots: [1, 2] as never }, 86400).cumulativeWh, 0);
+});
+
+test('only the known scales have a slot length (no inherited key such as "constructor")', () => {
+  assert.equal(scaleSeconds('30min'), 1800);
+  assert.equal(scaleSeconds('constructor'), 3600);
+  assert.equal(scaleSeconds('__proto__'), 3600);
 });

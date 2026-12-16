@@ -10,7 +10,7 @@ import { SCALE_SECONDS } from './settings.js';
 
 const username = process.env.INTUIS_USERNAME;
 const password = process.env.INTUIS_PASSWORD;
-const scale = process.argv[2] && SCALE_SECONDS[process.argv[2]] ? process.argv[2] : '1hour';
+const scale = process.argv[2] && Object.hasOwn(SCALE_SECONDS, process.argv[2]) ? process.argv[2] : '1hour';
 
 if (!username || !password) {
   console.error('Usage: INTUIS_USERNAME=email INTUIS_PASSWORD=password intuis-energy-probe [5min|30min|1hour]');
