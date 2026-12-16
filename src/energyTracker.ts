@@ -32,7 +32,29 @@ export class EnergyTracker {
   private state: TrackerState;
 
   constructor(state: TrackerState | undefined, private readonly windowSeconds: number) {
-    this.state = state && Number.isFinite(state.baseWh) && state.slots ? { baseWh: state.baseWh, slots: { ...state.slots } } : { baseWh: 0, slots: {} };
+    this.state = EnergyTracker.restore(state);
+  }
+
+  /**
+   * The saved state comes from a file on disk: keep only plain numbers, so a damaged file can never turn the counter
+   * into NaN or a negative value. Anything unexpected starts the counter from zero again.
+   */
+  private static restore(state: unknown): TrackerState {
+    const wh = (v: unknown) => typeof v === 'number' && Number.isFinite(v) && v >= 0;
+    if (typeof state !== 'object' || state === null) {
+      return { baseWh: 0, slots: {} };
+    }
+    const { baseWh, slots } = state as Partial<TrackerState>;
+    if (!wh(baseWh) || typeof slots !== 'object' || slots === null || Array.isArray(slots)) {
+      return { baseWh: 0, slots: {} };
+    }
+    const kept: Record<string, number> = {};
+    for (const [key, value] of Object.entries(slots)) {
+      if (/^\d{1,12}$/.test(key) && wh(value)) {
+        kept[key] = value;
+      }
+    }
+    return { baseWh: baseWh as number, slots: kept };
   }
 
   get snapshot(): TrackerState {

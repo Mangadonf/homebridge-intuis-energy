@@ -79,6 +79,14 @@ export interface ClientOptions {
 
 const REQUEST_TIMEOUT_MS = 30_000;
 const MAX_ATTEMPTS = 3;
+/**
+ * After Intuis refuses the password, no new password login is sent for this long: every call fails at once with the
+ * same error instead. Without it, one poll would retry the password once per room and the account could get locked.
+ */
+export const LOGIN_REFUSED_COOLDOWN_MS = 60 * 60_000;
+/** Token lifetimes outside this range (seconds) are not believed. */
+const MIN_TOKEN_SECONDS = 300;
+const MAX_TOKEN_SECONDS = 24 * 3600;
 /** Answers larger than this are refused (a homesdata or a 72 h measure is a few dozen kB). */
 export const MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
 
@@ -95,6 +103,8 @@ export class IntuisClient {
   private accessToken?: string;
   private refreshToken?: string;
   private expiresAt = 0;
+  /** Set when Intuis refused the password: no password login is sent again before `until`. */
+  private loginRefused?: { error: IntuisApiError; until: number };
   private readonly fetch: typeof fetch;
 
   constructor(private readonly options: ClientOptions) {
@@ -140,8 +150,8 @@ export class IntuisClient {
         if (typeof data.refresh_token === 'string') {
           this.refreshToken = data.refresh_token;
         }
-        const expiresIn = typeof data.expires_in === 'number' ? data.expires_in : 3600;
-        this.expiresAt = Date.now() + (expiresIn - 120) * 1000;
+        const expiresIn = typeof data.expires_in === 'number' && Number.isFinite(data.expires_in) ? data.expires_in : 3600;
+        this.expiresAt = Date.now() + (Math.min(Math.max(expiresIn, MIN_TOKEN_SECONDS), MAX_TOKEN_SECONDS) - 120) * 1000;
         return;
       } catch (error) {
         if (error instanceof IntuisApiError && error.status && error.status < 500) {
@@ -154,12 +164,24 @@ export class IntuisClient {
   }
 
   async login(): Promise<void> {
-    await this.tokenRequest({
-      grant_type: 'password',
-      username: this.options.username,
-      password: this.options.password,
-      scope: AUTH_SCOPE,
-    });
+    if (this.loginRefused && Date.now() < this.loginRefused.until) {
+      throw this.loginRefused.error;
+    }
+    try {
+      await this.tokenRequest({
+        grant_type: 'password',
+        username: this.options.username,
+        password: this.options.password,
+        scope: AUTH_SCOPE,
+      });
+      this.loginRefused = undefined;
+    } catch (error) {
+      // A refused password (not a rate limit) is not sent again for a while, so the account is never locked by retries.
+      if (error instanceof IntuisApiError && error.status !== undefined && error.status >= 400 && error.status < 500 && error.status !== 429) {
+        this.loginRefused = { error, until: Date.now() + LOGIN_REFUSED_COOLDOWN_MS };
+      }
+      throw error;
+    }
   }
 
   private async ensureToken(): Promise<string> {
@@ -231,8 +253,8 @@ export class IntuisClient {
       if (!resp.ok || (isRecord(data) && data.error)) {
         const err = isRecord(data) && isRecord(data.error) ? data.error : {};
         const code = typeof err.code === 'number' ? err.code : undefined;
-        // The cloud's message is short and fixed ("Invalid access token"...); cap it anyway.
-        const message = typeof err.message === 'string' ? err.message.slice(0, 120) : `HTTP ${resp.status}`;
+        // The cloud's message is short and fixed ("Invalid access token"...); it reaches the log, so clean it anyway.
+        const message = cleanText(err.message) || `HTTP ${resp.status}`;
         throw new IntuisApiError(`${path}: ${message}`, resp.status, code);
       }
       if (!isRecord(data)) {
@@ -327,7 +349,7 @@ export class IntuisClient {
     if (!home) {
       return result;
     }
-    const step = SCALE_SECONDS[scale] ?? 3600;
+    const step = scaleSeconds(scale);
     for (const part of ['rooms', 'modules'] as const) {
       const items = Array.isArray(home[part]) ? home[part] : [];
       for (const item of items.filter(isRecord)) {
@@ -355,7 +377,7 @@ export class IntuisClient {
         app_identifier: APP_IDENTIFIER,
       },
     });
-    return parseMeasures(data.body, SCALE_SECONDS[scale] ?? 3600);
+    return parseMeasures(data.body, scaleSeconds(scale));
   }
 }
 
@@ -443,6 +465,9 @@ export async function readJson(resp: Response): Promise<unknown> {
     throw new Error('invalid JSON answer');
   }
 }
+
+/** Seconds per slot of a scale; only the scales of SCALE_SECONDS are known (no inherited key such as "constructor"). */
+export const scaleSeconds = (scale: string): number => (Object.hasOwn(SCALE_SECONDS, scale) ? SCALE_SECONDS[scale] : 3600);
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
