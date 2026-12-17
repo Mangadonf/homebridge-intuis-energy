@@ -87,7 +87,7 @@ test('client logs in, reads homes and home energy (mocked cloud)', async () => {
   const energy = await client.getHomeEnergy('h1', [{ kind: 'room', id: 'r1', bridge: 'g1' }, { kind: 'module', id: 'w1', bridge: 'g1' }], '1hour', 0, 7200);
   assert.deepEqual(energy.get('r1'), [{ start: 3600, wh: 500 }]);
   assert.deepEqual(energy.get('w1'), [{ start: 3600, wh: 1500 }]);
-  assert.ok(calls[0].startsWith('https://app.muller-intuitiv.net'));
+  assert.equal(new URL(calls[0]).origin, 'https://app.muller-intuitiv.net');
 });
 
 test('sanitizeConfig clamps values and drops unknown types', async () => {
