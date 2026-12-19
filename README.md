@@ -4,6 +4,7 @@
 
 # Homebridge Intuis Energy
 
+[![verified-by-homebridge](https://img.shields.io/badge/homebridge-verified-blueviolet?color=%23491F59&style=for-the-badge&logoColor=%23FFFFFF&logo=homebridge)](https://github.com/homebridge/homebridge/wiki/Verified-Plugins)
 [![Latest version](https://img.shields.io/npm/v/homebridge-intuis-energy/latest?style=for-the-badge&labelColor=555&color=F28130&logo=npm&logoColor=white&label=latest%20version)](https://www.npmjs.com/package/homebridge-intuis-energy)
 [![CI](https://img.shields.io/github/actions/workflow/status/Mangadonf/homebridge-intuis-energy/ci.yml?branch=main&style=for-the-badge&labelColor=555&logo=githubactions&logoColor=white&label=CI)](https://github.com/Mangadonf/homebridge-intuis-energy/actions/workflows/ci.yml)
 [![License](https://img.shields.io/github/license/Mangadonf/homebridge-intuis-energy?style=for-the-badge&labelColor=555&color=F28130&label=license)](https://github.com/Mangadonf/homebridge-intuis-energy/blob/main/LICENSE)
@@ -112,11 +113,13 @@ The plugin is **read-only**. It asks Intuis for a read-only token, never sends a
 Before touching Homebridge, check that the Intuis cloud returns your consumption:
 
 ```bash
-npm install -g homebridge-intuis-energy
- INTUIS_USERNAME='you@example.com' INTUIS_PASSWORD='password' intuis-energy-probe
+git clone https://github.com/Mangadonf/homebridge-intuis-energy.git
+cd homebridge-intuis-energy
+npm ci --ignore-scripts && npm run build
+ INTUIS_USERNAME='you@example.com' INTUIS_PASSWORD='password' npm run probe
 ```
 
-The tool logs in read-only, lists your homes, rooms and modules, then the energy of the last 24 hours. It never prints the password or a token. The leading space keeps the command out of your shell history (bash with `HISTCONTROL=ignorespace`).
+The probe is a development tool: it lives in the repository only and is not part of the npm package, so the installed plugin never reads environment variables. It logs in read-only, lists your homes, rooms and modules, then the energy of the last 24 hours. It never prints the password or a token. The leading space keeps the command out of your shell history (bash with `HISTCONTROL=ignorespace`).
 
 ## Step 2: install the plugin
 
@@ -219,14 +222,15 @@ Full example:
 |---|---|
 | `Missing "username" or "password" in config` | Fill in both fields. |
 | `Matter is not enabled on this bridge…` | Enable Matter on the bridge or child bridge that runs the plugin, then restart. |
-| `Startup failed: Authentication refused (HTTP 400/401). Retrying in 60 min…` | Wrong email or password, or the account cannot get a read-only token. Run `intuis-energy-probe` to check, fix the settings and restart. A refused login is retried only once an hour, so the Intuis account is never locked. |
+| `Startup failed: Authentication refused (HTTP 400/401). Retrying in 60 min…` | Wrong email or password, or the account cannot get a read-only token. Run the probe (Step 1) to check, fix the settings and restart. A refused login is retried only once an hour, so the Intuis account is never locked. |
+| `Startup failed: Intuis refused the app client ID and secret (… invalid_client)…` | Intuis changed the client ID and secret of its mobile app, which the plugin uses to sign in (see [Known limitations](#known-limitations)). Your password is not the cause. Update the plugin; until a fixed version is out, you can set the new values as **Client ID** and **Client secret** in the advanced settings. |
 | `Startup failed: …. Retrying in N min.` | No network or Intuis cloud down when Homebridge started. The plugin retries on its own after 1, 5, 15, then every 30 minutes. |
 | `Home … not found` | `homeId` does not exist. Use one of the IDs listed in the same message. |
 | `…: Intuis has no measuring device in this room` | Usually a pilot-wire room without consumption data. Add it to `excludeRooms`. |
-| `Meter status read failed: …` | Intuis cloud unreachable. The off-peak sensor keeps its last state and the next poll retries. |
+| `Meter status read failed: …` | Intuis cloud unreachable. The off-peak sensor keeps its last state (also when this happens at startup) and the next poll retries. |
 | `Energy read failed: …` | Intuis cloud unreachable or rate limiting. The next poll retries automatically. |
 
-**A sensor stays at 0 kWh.** Check with `intuis-energy-probe` that Intuis returns data for that room. Pilot-wire rooms may return nothing.
+**A sensor stays at 0 kWh.** Check with the probe (Step 1) that Intuis returns data for that room. Pilot-wire rooms may return nothing.
 
 **Reporting a bug:** enable `debug`, reproduce, and attach the relevant log lines to an [issue](https://github.com/Mangadonf/homebridge-intuis-energy/issues). Remove your email, home and room names first.
 
@@ -247,6 +251,7 @@ Full example:
 ## Known limitations
 
 - **Unofficial API.** Intuis has no public API: the plugin uses the one of the mobile app, like the Home Assistant and Jeedom integrations. Intuis can change it without notice.
+- **App client ID and secret.** To sign in, the plugin uses the OAuth client ID and secret of the Intuis Connect mobile app, like the other community integrations (Intuis offers no developer registration). If Intuis ever changes them, sign-in stops working for every user of the plugin until it is updated. The log then says so clearly (`Intuis refused the app client ID and secret`), and the new values can be set in the advanced settings (`clientId` / `clientSecret`) in the meantime.
 - The read-only `read_muller` token, the water heater and the meter manager measures have been checked on one real account; other contracts or module types may behave differently.
 - Some pilot-wire rooms report no consumption.
 - Power (W) is an average over a slot, not an instantaneous reading.
