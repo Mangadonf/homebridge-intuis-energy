@@ -18,7 +18,13 @@ export interface Logger {
 }
 
 export class IntuisApiError extends Error {
-  constructor(message: string, readonly status?: number, readonly code?: number) {
+  constructor(
+    message: string,
+    readonly status?: number,
+    readonly code?: number,
+    /** OAuth error code of a refused sign-in, only from a fixed list (e.g. "invalid_client", "invalid_grant"). */
+    readonly oauthError?: string,
+  ) {
     super(message);
     this.name = 'IntuisApiError';
   }
@@ -134,8 +140,12 @@ export class IntuisClient {
           signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
         });
         if (!resp.ok) {
-          // Never log the body: the request holds the password.
-          lastError = new IntuisApiError(`Authentication refused (HTTP ${resp.status})`, resp.status);
+          // Never log the body: only its OAuth error code is read, and only if it is one of the known codes.
+          const oauthError = resp.status >= 400 && resp.status < 500 ? await readOAuthError(resp) : undefined;
+          lastError =
+            oauthError === 'invalid_client' || oauthError === 'unauthorized_client'
+              ? new IntuisApiError(`Intuis refused the app client ID and secret (HTTP ${resp.status}, ${oauthError})`, resp.status, undefined, oauthError)
+              : new IntuisApiError(`Authentication refused (HTTP ${resp.status})`, resp.status, undefined, oauthError);
           if (resp.status >= 400 && resp.status < 500) {
             throw lastError;
           }
@@ -435,6 +445,19 @@ export function parseMeasures(measures: unknown, step: number): EnergySample[] {
 }
 
 /** Reads a JSON body, refusing anything larger than MAX_RESPONSE_BYTES. */
+/** OAuth error codes (RFC 6749) worth telling apart in the log. Anything else is dropped. */
+const OAUTH_ERRORS = new Set(['invalid_client', 'unauthorized_client', 'invalid_grant', 'invalid_request', 'invalid_scope', 'unsupported_grant_type']);
+
+/** The OAuth error code of a refused token request, if the answer names a known one. Never throws. */
+async function readOAuthError(resp: Response): Promise<string | undefined> {
+  try {
+    const data = await readJson(resp);
+    return isRecord(data) && typeof data.error === 'string' && OAUTH_ERRORS.has(data.error) ? data.error : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export async function readJson(resp: Response): Promise<unknown> {
   const declared = Number(resp.headers.get('content-length'));
   if (Number.isFinite(declared) && declared > MAX_RESPONSE_BYTES) {

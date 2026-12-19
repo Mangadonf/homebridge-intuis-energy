@@ -127,6 +127,7 @@
         <tr><td><code>Missing "username" or "password"</code></td><td>Fill in both fields in the Settings tab.</td></tr>
         <tr><td><code>Matter is not enabled on this bridge</code></td><td>Enable Matter on the bridge or child bridge that runs the plugin, then restart.</td></tr>
         <tr><td><code>Authentication refused (HTTP 400/401)</code></td><td>Wrong email or password. Fix them and restart. A refused login is retried only once an hour, so the Intuis account is never locked.</td></tr>
+        <tr><td><code>Intuis refused the app client ID and secret</code></td><td>Intuis changed the ID of its mobile app, which the plugin uses to sign in. Your password is fine. Update the plugin, or set the new Client ID and Client secret in the advanced settings.</td></tr>
         <tr><td><code>Startup failed: … Retrying in N min.</code></td><td>No network or Intuis cloud down. The plugin retries on its own after 1, 5, 15, then every 30 minutes.</td></tr>
         <tr><td><code>Home … not found</code></td><td>The Home ID does not exist. Use one of the IDs listed in the same message.</td></tr>
         <tr><td><code>Intuis has no measuring device in this room</code></td><td>Usually a pilot-wire room without consumption data. Add it to the rooms to ignore.</td></tr>
@@ -135,7 +136,7 @@
     </table>
     <details>
       <summary>A sensor stays at 0 kWh</summary>
-      <p>Check in the Intuis app that this room shows a consumption. Pilot-wire rooms may report nothing. The <code>intuis-energy-probe</code> tool described in the documentation shows what the Intuis cloud returns.</p>
+      <p>Check in the Intuis app that this room shows a consumption. Pilot-wire rooms may report nothing. The probe tool described in the documentation (Step 1) shows what the Intuis cloud returns.</p>
     </details>
     <details>
       <summary>The figures differ from my electricity meter</summary>

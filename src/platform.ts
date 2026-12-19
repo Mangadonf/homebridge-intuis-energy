@@ -53,7 +53,7 @@ export class IntuisEnergyPlatform implements DynamicPlatformPlugin {
   private readonly cached = new Map<string, MatterAccessory>();
   private readonly devices = new Map<string, Device>();
   /** The off-peak contact sensor, when published: its UUID and the meter manager it follows. */
-  private offPeak?: { uuid: string; meterId: string; name: string; last?: boolean; busy?: boolean };
+  private offPeak?: { uuid: string; meterId: string; name: string; last?: boolean; busy?: boolean; accessory?: MatterAccessory<DeviceContext> };
   private readonly noMeasureRooms = new Set<string>();
   private client?: IntuisClient;
   private home?: IntuisHome;
@@ -114,13 +114,21 @@ export class IntuisEnergyPlatform implements DynamicPlatformPlugin {
       const refused = error instanceof IntuisApiError && error.status !== undefined && error.status >= 400 && error.status < 500 && error.status !== 429;
       const minutes = refused ? AUTH_RETRY_MINUTES : STARTUP_RETRY_MINUTES[Math.min(this.startAttempts, STARTUP_RETRY_MINUTES.length - 1)];
       this.startAttempts++;
-      this.log.error(
-        `Startup failed: ${errorMessage(error)}. Retrying in ${minutes} min.` +
-          (refused ? ' Check the username and password in the plugin settings.' : ''),
-      );
+      this.log.error(`Startup failed: ${errorMessage(error)}. Retrying in ${minutes} min.` + (refused ? ` ${this.refusedHint(error as IntuisApiError)}` : ''));
       this.retryTimer = setTimeout(() => void this.launch(), minutes * 60_000);
       this.retryTimer.unref?.();
     }
+  }
+
+  /** What to do about a refused sign-in: the app's client ID/secret, or the user's credentials. */
+  private refusedHint(error: IntuisApiError): string {
+    if (error.oauthError === 'invalid_client' || error.oauthError === 'unauthorized_client') {
+      return this.config.clientId || this.config.clientSecret
+        ? 'Check the Client ID and Client secret in the advanced settings, or leave them empty to use the built-in ones.'
+        : 'The plugin signs in with the client ID and secret of the Intuis Connect app, and Intuis seems to have changed them. ' +
+            'Update the plugin, or set the new values as Client ID and Client secret in the advanced settings. Your password is not the problem.';
+    }
+    return 'Check the username and password in the plugin settings.';
   }
 
   private async start(): Promise<void> {
@@ -239,7 +247,7 @@ export class IntuisEnergyPlatform implements DynamicPlatformPlugin {
   }
 
   /** The meter manager whose tariff period drives the off-peak sensor, if any and if it reports one. */
-  private async discoverOffPeak(home: IntuisHome): Promise<{ meterId: string; offPeak: boolean } | undefined> {
+  private async discoverOffPeak(home: IntuisHome): Promise<{ meterId: string; offPeak?: boolean } | undefined> {
     const meter = home.modules.find((m) => m.type === 'NMT');
     if (this.config.exposeOffPeak === false || !meter) {
       return undefined;
@@ -253,8 +261,9 @@ export class IntuisEnergyPlatform implements DynamicPlatformPlugin {
       }
       return { meterId: meter.id, offPeak };
     } catch (error) {
-      this.log.warn('Meter status read failed, no off-peak sensor this time:', errorMessage(error));
-      return undefined;
+      // Keep the sensor (and the user's automations on it): its state is read again at the next poll.
+      this.log.warn('Meter status read failed, the off-peak sensor keeps its last state until the next read:', errorMessage(error));
+      return { meterId: meter.id };
     }
   }
 
@@ -262,7 +271,7 @@ export class IntuisEnergyPlatform implements DynamicPlatformPlugin {
     home: IntuisHome,
     targets: Array<Target>,
     saved: Record<string, TrackerState>,
-    offPeak?: { meterId: string; offPeak: boolean },
+    offPeak?: { meterId: string; offPeak?: boolean },
   ): Promise<void> {
     const matter = this.api.matter!;
     const window = this.lookbackSeconds + 2 * this.step;
@@ -303,8 +312,10 @@ export class IntuisEnergyPlatform implements DynamicPlatformPlugin {
     if (offPeak) {
       const uuid = matter.uuid.generate(`${PLUGIN_NAME}:${home.id}:offpeak:${offPeak.meterId}`);
       const name = `${this.config.namePrefix ?? ''}Off-peak hours`.slice(0, MATTER_LABEL_MAX).trimEnd();
+      // Unknown period (status read failed): start from the state Home last saw, read again at the next poll.
+      const state = offPeak.offPeak ?? cachedBoolean(this.cached.get(uuid)) ?? false;
       this.offPeak = { uuid, meterId: offPeak.meterId, name, last: offPeak.offPeak };
-      accessories.push({
+      const accessory: MatterAccessory<DeviceContext> = {
         UUID: uuid,
         displayName: name,
         // Closed (contact) during off-peak hours, open during peak hours: usable as an automation trigger.
@@ -314,9 +325,11 @@ export class IntuisEnergyPlatform implements DynamicPlatformPlugin {
         serialNumber: `${offPeak.meterId}`.slice(0, 32),
         firmwareRevision: PLUGIN_VERSION,
         context: { kind: 'module', id: offPeak.meterId, homeId: home.id },
-        clusters: { booleanState: { stateValue: offPeak.offPeak } },
-      });
-      this.log.info(`Device: ${name} (now ${offPeak.offPeak ? 'off-peak' : 'peak'})`);
+        clusters: { booleanState: { stateValue: state } },
+      };
+      this.offPeak.accessory = accessory;
+      accessories.push(accessory);
+      this.log.info(`Device: ${name} (now ${offPeak.offPeak === undefined ? 'unknown, read again later' : offPeak.offPeak ? 'off-peak' : 'peak'})`);
     }
 
     // Registering a cached accessory again rebuilds it and keeps its Matter identity.
@@ -424,7 +437,17 @@ export class IntuisEnergyPlatform implements DynamicPlatformPlugin {
     }
     sensor.busy = true;
     try {
-      const offPeak = isOffPeak((await this.client.getMeterStatus(this.home.id)).get(sensor.meterId)?.mode);
+      const status = (await this.client.getMeterStatus(this.home.id)).get(sensor.meterId);
+      const offPeak = isOffPeak(status?.mode);
+      if (offPeak === undefined && sensor.last === undefined && status !== undefined) {
+        // Kept at startup because the read failed, but the meter reports no peak/off-peak period: the sensor has no use.
+        this.offPeak = undefined;
+        this.log.info(`Meter manager: no peak/off-peak period reported (subscription ${status.subscription ?? 'unknown'}), removing the off-peak sensor.`);
+        if (sensor.accessory) {
+          await this.api.matter!.unregisterPlatformAccessories(PLUGIN_NAME, PLATFORM_NAME, [sensor.accessory]);
+        }
+        return;
+      }
       if (offPeak === undefined || offPeak === sensor.last) {
         return;
       }
@@ -489,3 +512,9 @@ export function sanitizeConfig(raw: PlatformConfig): IntuisEnergyConfig {
 const toMilli = (value: number) => Math.round(value * 1000);
 
 const errorMessage = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
+/** The contact state a cached off-peak sensor last had, if Homebridge restored it. */
+function cachedBoolean(accessory: MatterAccessory | undefined): boolean | undefined {
+  const value = (accessory?.clusters as { booleanState?: { stateValue?: unknown } } | undefined)?.booleanState?.stateValue;
+  return typeof value === 'boolean' ? value : undefined;
+}

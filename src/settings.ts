@@ -1,7 +1,7 @@
 export const PLUGIN_NAME = 'homebridge-intuis-energy';
 export const PLATFORM_NAME = 'IntuisEnergy';
 /** Shown as the firmware revision of every accessory. A test keeps it equal to package.json. */
-export const PLUGIN_VERSION = '0.2.1';
+export const PLUGIN_VERSION = '0.2.2';
 
 /** Clusters of the Intuis cloud (operated by Netatmo). The second one is a fallback. */
 export const BASE_URLS = ['https://app.muller-intuitiv.net', 'https://app-prod.intuis-sas.com'];

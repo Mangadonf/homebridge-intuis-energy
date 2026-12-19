@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.2 (2026-12-19)
+
+The plugin is now **verified by Homebridge**. This release follows the review notes.
+
+- **The probe tool is no longer in the npm package.** `intuis-energy-probe` read the Intuis username and password from environment variables, which the Homebridge verification flagged for review. It is a development tool, so it now lives in the repository only (`npm run probe` from a clone, see the README). The installed plugin reads no environment variable.
+- **A clear message if Intuis changes its app ID.** The plugin signs in with the client ID and secret of the Intuis Connect app. If Intuis refuses them (`invalid_client`), the log now says so and explains what to do, instead of pointing at the password. The README explains this limitation.
+- **The off-peak sensor is no longer removed when the status read fails at startup.** It stays in Apple Home with its last state, so automations keep working, and the next poll reads the period again. It is removed only if the meter manager answers that it has no peak / off-peak period.
+- "Verified by Homebridge" badge in the README.
+
 ## 0.2.1 (2026-12-16)
 
 Security hardening from a full code review.
