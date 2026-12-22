@@ -8,7 +8,14 @@ export interface TrackerState {
   slots: Record<string, number>;
   /** Slots that start before this (UNIX seconds) are closed: in `baseWh`, never counted again. Absent before 0.3.0. */
   closedBefore?: number;
+  /** Slot length of `slots` (seconds). Absent before 0.3.0. */
+  step?: number;
+  /** After a change of slot length: energy already counted (Wh) by hour, not to be counted again by the new slots. */
+  credits?: Record<string, number>;
 }
+
+/** Every slot length divides an hour, so hours are what two resolutions have in common. */
+const HOUR = 3600;
 
 export interface TrackerUpdate {
   /** Lifetime counter (Wh), never decreasing. */
@@ -49,21 +56,33 @@ export class EnergyTracker {
     if (typeof state !== 'object' || state === null) {
       return { baseWh: 0, slots: {} };
     }
-    const { baseWh, slots, closedBefore } = state as Partial<TrackerState>;
+    const { baseWh, slots, closedBefore, step, credits } = state as Partial<TrackerState>;
     if (!wh(baseWh) || typeof slots !== 'object' || slots === null || Array.isArray(slots)) {
       return { baseWh: 0, slots: {} };
     }
-    const kept: Record<string, number> = {};
-    for (const [key, value] of Object.entries(slots)) {
-      if (/^\d{1,12}$/.test(key) && wh(value)) {
-        kept[key] = value;
-      }
+    const clean = (record: unknown): Record<string, number> => {
+      const entries = typeof record === 'object' && record !== null && !Array.isArray(record) ? Object.entries(record) : [];
+      return Object.fromEntries(entries.filter(([key, value]) => /^\d{1,12}$/.test(key) && wh(value)));
+    };
+    const restored: TrackerState = { baseWh: baseWh as number, slots: clean(slots) };
+    if (wh(closedBefore)) {
+      restored.closedBefore = closedBefore;
     }
-    return { baseWh: baseWh as number, slots: kept, ...(wh(closedBefore) ? { closedBefore } : {}) };
+    const starts = Object.keys(restored.slots).map(Number);
+    // A file written before 0.3.0 does not say its slot length: the slot starts tell.
+    const known = wh(step) ? step : [HOUR, 1800, 300].find((length) => starts.every((start) => start % length === 0));
+    if (known !== undefined) {
+      restored.step = known;
+    }
+    const keptCredits = clean(credits);
+    if (Object.keys(keptCredits).length > 0) {
+      restored.credits = keptCredits;
+    }
+    return restored;
   }
 
   get snapshot(): TrackerState {
-    return { ...this.state, slots: { ...this.state.slots } };
+    return structuredClone(this.state);
   }
 
   /** Start of the oldest slot that can still be counted (UNIX seconds). A limit in the future (wrong clock) is ignored. */
@@ -73,7 +92,45 @@ export class EnergyTracker {
   }
 
   get cumulativeWh(): number {
-    return this.state.baseWh + Object.values(this.state.slots).reduce((a, b) => a + b, 0);
+    const sum = (record: Record<string, number> = {}) => Object.values(record).reduce((a, b) => a + b, 0);
+    return this.state.baseWh + sum(this.state.slots) + sum(this.state.credits);
+  }
+
+  /**
+   * The slot length changed (setting): slots of different lengths overlap,
+   * so counting the new ones on top would count the same energy twice. What the old slots counted becomes a credit per
+   * hour, which the new slots use up before they add anything.
+   */
+  private changeStep(step: number): void {
+    const credits = { ...this.state.credits };
+    for (const [key, wh] of Object.entries(this.state.slots)) {
+      const hour = String(Math.floor(Number(key) / HOUR) * HOUR);
+      credits[hour] = (credits[hour] ?? 0) + wh;
+    }
+    this.state.slots = {};
+    this.state.credits = credits;
+    this.state.step = step;
+    if (this.state.closedBefore !== undefined) {
+      // An hour closed in part is closed: its energy may be in the base, without a credit.
+      this.state.closedBefore = Math.ceil(this.state.closedBefore / HOUR) * HOUR;
+    }
+  }
+
+  /** Uses the credit of the slot's hour, and returns the energy that is really new. */
+  private useCredit(start: number, wh: number): number {
+    const credits = this.state.credits;
+    const hour = String(Math.floor(start / HOUR) * HOUR);
+    const credit = credits?.[hour];
+    if (!credits || credit === undefined) {
+      return wh;
+    }
+    const used = Math.min(credit, wh);
+    if (used === credit) {
+      delete credits[hour];
+    } else {
+      credits[hour] = credit - used;
+    }
+    return wh - used;
   }
 
   /**
@@ -86,6 +143,9 @@ export class EnergyTracker {
     let deltaWh = 0;
     let periodStart: number | undefined;
     let periodEnd: number | undefined;
+    if (this.state.step !== step) {
+      this.changeStep(step);
+    }
     const horizon = now - this.windowSeconds;
     const oldestOpen = this.openFrom(now);
 
@@ -99,7 +159,7 @@ export class EnergyTracker {
       if (key in this.state.slots && wh <= previous) {
         continue;
       }
-      const added = wh - previous;
+      const added = this.useCredit(start, wh - previous);
       this.state.slots[key] = wh;
       if (added > 0) {
         deltaWh += added;
@@ -114,6 +174,15 @@ export class EnergyTracker {
         this.state.baseWh += wh;
         delete this.state.slots[key];
       }
+    }
+    for (const [key, wh] of Object.entries(this.state.credits ?? {})) {
+      if (Number(key) + HOUR <= horizon) {
+        this.state.baseWh += wh;
+        delete this.state.credits![key];
+      }
+    }
+    if (this.state.credits && Object.keys(this.state.credits).length === 0) {
+      delete this.state.credits;
     }
     // Never backwards: a clock set back or a longer window must not reopen slots already in the base.
     this.state.closedBefore = Math.max(horizon, oldestOpen, 0);

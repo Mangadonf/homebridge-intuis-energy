@@ -48,7 +48,7 @@ test('tracker is monotonic, counts late revisions once, folds old slots', () => 
   t.apply([], step, 20 * step);
   u = t.apply([{ start: 0, wh: 999 }], step, 20 * step);
   assert.equal(u.cumulativeWh, 200);
-  assert.deepEqual(t.snapshot, { baseWh: 200, slots: {}, closedBefore: 10 * step });
+  assert.deepEqual(t.snapshot, { baseWh: 200, slots: {}, closedBefore: 10 * step, step });
 
   // Restored from saved state.
   const restored = new EnergyTracker(t.snapshot, 10 * step);
@@ -70,7 +70,7 @@ test('after a long break, the missed slots are counted once and the closed ones 
   const u = back.apply(missed, step, now);
   assert.equal(u.deltaWh, 20 + 500 + 7);
   assert.equal(back.apply(missed, step, now).deltaWh, 0);
-  assert.deepEqual(back.snapshot, { baseWh: 630, slots: { [String(119 * step)]: 7 }, closedBefore: 110 * step });
+  assert.deepEqual(back.snapshot, { baseWh: 630, slots: { [String(119 * step)]: 7 }, closedBefore: 110 * step, step });
 
   // Neither a clock set back nor a longer window reopens a closed slot.
   assert.equal(back.apply([{ start: 60 * step, wh: 500 }], step, 112 * step).deltaWh, 0);
@@ -79,6 +79,39 @@ test('after a long break, the missed slots are counted once and the closed ones 
   assert.equal(new EnergyTracker({ baseWh: 0, slots: {}, closedBefore: 9e9 }, 10 * step).apply([{ start: 119 * step, wh: 7 }], step, now).deltaWh, 7);
   // A file written before 0.3.0 has no limit: the usual window applies.
   assert.equal(new EnergyTracker({ baseWh: 0, slots: {} }, 10 * step).openFrom(now), 110 * step);
+});
+
+test('changing the measure resolution counts no energy twice and loses none', () => {
+  const H = 3600;
+  const now = 50 * H + 1200;
+  const window = 38 * H;
+  // The same consumption at any resolution: 1200 Wh per hour, 100 Wh per 5 minutes.
+  const read = (step: number, until: number) => {
+    const samples = [];
+    for (let start = 14 * H; start + step <= until; start += step) {
+      samples.push({ start, wh: (1200 * step) / H });
+    }
+    return samples;
+  };
+  for (const [from, to] of [[3600, 300], [300, 3600], [1800, 300], [3600, 1800]]) {
+    const t = new EnergyTracker(undefined, window);
+    t.apply(read(from, 50 * H), from, now);
+    const total = t.cumulativeWh;
+    assert.equal(total, 36 * 1200);
+    // Restarted with the other resolution: same data, nothing new. Then two more hours, counted in full.
+    const saved = JSON.parse(JSON.stringify(t.snapshot));
+    const next = new EnergyTracker(saved, window);
+    assert.equal(next.apply(read(to, 50 * H), to, now).deltaWh, 0, `${from} to ${to}`);
+    assert.equal(next.cumulativeWh, total);
+    assert.equal(next.apply(read(to, 52 * H), to, now + 2 * H).deltaWh, 2400);
+    // The same with a file written before 0.3.0, which does not say its resolution.
+    delete saved.step;
+    delete saved.closedBefore;
+    assert.equal(new EnergyTracker(saved, window).apply(read(to, 50 * H), to, now).deltaWh, 0);
+    // Far later, everything has moved into the base.
+    next.apply([], to, now + 1000 * H);
+    assert.deepEqual([next.snapshot.baseWh, next.snapshot.slots, next.snapshot.credits], [total + 2400, {}, undefined]);
+  }
 });
 
 test('calls made at the same time share one token request', async () => {
@@ -169,7 +202,7 @@ test('discovery publishes rooms, water heaters and the meter manager as the whol
   };
   const discover = (config: object) =>
     (IntuisEnergyPlatform.prototype as unknown as { discoverTargets: (h: unknown) => Array<{ target: { id: string; kind: string }; name: string; model: string; meter?: boolean }> }).discoverTargets.call(
-      { config, debug() {}, log: { warn() {} } },
+      Object.assign(Object.create(IntuisEnergyPlatform.prototype), { config, debug() {}, log: { warn() {} } }),
       home,
     );
   const all = discover({});

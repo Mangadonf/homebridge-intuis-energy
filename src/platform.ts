@@ -71,6 +71,8 @@ export class IntuisEnergyPlatform implements DynamicPlatformPlugin {
   private readonly devices = new Map<string, Device>();
   /** The off-peak contact sensor, when published: its UUID and the meter manager it follows. */
   private offPeak?: { uuid: string; meterId: string; name: string; last?: boolean; busy?: boolean; failing?: boolean; index?: string; accessory?: MatterAccessory<DeviceContext> };
+  /** Published before, but missing from the account at startup: kept until a second read a day later confirms it. */
+  private readonly missing = new Map<string, { accessory: MatterAccessory; state?: TrackerState }>();
   private readonly noMeasureRooms = new Set<string>();
   private client?: IntuisClient;
   private home?: IntuisHome;
@@ -169,6 +171,7 @@ export class IntuisEnergyPlatform implements DynamicPlatformPlugin {
 
     // A retried startup begins from scratch.
     this.devices.clear();
+    this.missing.clear();
     this.offPeak = undefined;
     this.client = new IntuisClient({
       username: this.config.username,
@@ -216,14 +219,13 @@ export class IntuisEnergyPlatform implements DynamicPlatformPlugin {
 
   /** One device per heated room, one per water heater module, and the whole-home meter. */
   private discoverTargets(home: IntuisHome): Array<Target> {
-    const excluded = new Set((this.config.excludeRooms ?? []).map((s) => s.trim().toLowerCase()));
     const modulesById = new Map(home.modules.map((m) => [m.id, m]));
     const gateway = home.modules.find((m) => m.type === 'NMG')?.id;
     const prefix = this.config.namePrefix ?? '';
     const result: Array<Target> = [];
 
     for (const room of home.rooms) {
-      if (excluded.has(room.name.toLowerCase()) || excluded.has(room.id)) {
+      if (this.isExcluded(room)) {
         this.debug(`Room excluded: ${room.name}`);
         continue;
       }
@@ -301,8 +303,8 @@ export class IntuisEnergyPlatform implements DynamicPlatformPlugin {
 
   /**
    * Once a day, reads the rooms and devices of the account again: a new one is published and a renamed one gets its new
-   * name, without a restart. Never throws. Nothing is removed here: an incomplete cloud answer must not delete an
-   * accessory and the automations that use it. A device that is really gone is removed at the next restart.
+   * name, without a restart. Never throws. Only a device already missing at startup, a day or more before, is removed:
+   * one incomplete cloud answer must not delete an accessory, with its room and automations in Apple Home.
    */
   private async refreshHome(): Promise<void> {
     const now = unixNow();
@@ -321,7 +323,8 @@ export class IntuisEnergyPlatform implements DynamicPlatformPlugin {
       const added: Device[] = [];
       const renamed: Device[] = [];
       for (const target of this.discoverTargets(home)) {
-        const device = this.createDevice(home, target);
+        const uuid = this.uuidOf(home, target);
+        const device = this.createDevice(home, target, this.missing.get(uuid)?.state);
         const known = this.devices.get(device.uuid);
         if (!known) {
           added.push(device);
@@ -341,18 +344,50 @@ export class IntuisEnergyPlatform implements DynamicPlatformPlugin {
         await matter.registerPlatformAccessories(PLUGIN_NAME, PLATFORM_NAME, added.map((d) => d.accessory));
         for (const device of added) {
           this.devices.set(device.uuid, device);
-          this.log.info(`New device: ${device.name} (${device.accessory.model})`);
+          this.log.info(`${this.missing.delete(device.uuid) ? 'Device back' : 'New device'}: ${device.name} (${device.accessory.model})`);
         }
+      }
+      // The off-peak sensor is only looked for at startup: it waits for a restart if its meter manager is back.
+      const gone = [...this.missing].filter(([, { accessory }]) => !home.modules.some((m) => m.id === accessory.context?.id));
+      if (gone.length > 0 && home.modules.length > 0) {
+        await this.removeAccessories(gone.map(([, { accessory }]) => accessory));
+        gone.forEach(([uuid]) => this.missing.delete(uuid));
       }
     } catch (error) {
       this.log.warn('Reading the rooms and devices again failed, next try in 24 h:', errorMessage(error));
     }
   }
 
+  /** Apple Home knows an accessory, its room and its automations by this id: never change how it is made. */
+  private uuidOf(home: IntuisHome, { target }: Target): string {
+    return this.api.matter!.uuid.generate(`${PLUGIN_NAME}:${home.id}:${target.kind}:${target.id}`);
+  }
+
+  private async removeAccessories(accessories: MatterAccessory[]): Promise<void> {
+    this.log.info(`Removing ${accessories.length} device(s) no longer on the account: ${accessories.map((a) => a.displayName).join(', ')}`);
+    await this.api.matter!.unregisterPlatformAccessories(PLUGIN_NAME, PLATFORM_NAME, accessories);
+  }
+
+  /** True when the settings or the meter's own answer explain why an accessory is no longer published. */
+  private isUnwanted(accessory: MatterAccessory, home: IntuisHome): boolean {
+    const context = accessory.context as Partial<DeviceContext> | undefined;
+    if (!context?.id || (this.config.homeId && context.homeId !== home.id)) {
+      return true;
+    }
+    // Still on the account, so it was left out on purpose: excluded, turned off, or no peak/off-peak period.
+    return home.rooms.some((r) => r.id === context.id && this.isExcluded(r)) || home.modules.some((m) => m.id === context.id);
+  }
+
+  private isExcluded(room: { id: string; name: string }): boolean {
+    const excluded = (this.config.excludeRooms ?? []).map((s) => s.trim().toLowerCase());
+    return excluded.includes(room.name.toLowerCase()) || excluded.includes(room.id);
+  }
+
   /** A device and its Matter accessory, not registered yet. */
-  private createDevice(home: IntuisHome, { target, name, model, meter }: Target, saved?: TrackerState): Device {
+  private createDevice(home: IntuisHome, wanted: Target, saved?: TrackerState): Device {
+    const { target, name, model, meter } = wanted;
     const matter = this.api.matter!;
-    const uuid = matter.uuid.generate(`${PLUGIN_NAME}:${home.id}:${target.kind}:${target.id}`);
+    const uuid = this.uuidOf(home, wanted);
     const tracker = new EnergyTracker(saved, this.windowSeconds);
     const displayName = name.length > MATTER_LABEL_MAX ? name.slice(0, MATTER_LABEL_MAX).trimEnd() : name;
     const clusters: MatterAccessory['clusters'] = {
@@ -391,8 +426,7 @@ export class IntuisEnergyPlatform implements DynamicPlatformPlugin {
     const accessories: MatterAccessory<DeviceContext>[] = [];
 
     for (const target of targets) {
-      const uuid = matter.uuid.generate(`${PLUGIN_NAME}:${home.id}:${target.target.kind}:${target.target.id}`);
-      const device = this.createDevice(home, target, saved[uuid]);
+      const device = this.createDevice(home, target, saved[this.uuidOf(home, target)]);
       this.devices.set(device.uuid, device);
       accessories.push(device.accessory);
       this.log.info(`Device: ${device.name} (${device.accessory.model})`);
@@ -426,9 +460,16 @@ export class IntuisEnergyPlatform implements DynamicPlatformPlugin {
       await matter.registerPlatformAccessories(PLUGIN_NAME, PLATFORM_NAME, accessories);
     }
     const stale = [...this.cached.values()].filter((a) => !this.devices.has(a.UUID) && a.UUID !== this.offPeak?.uuid);
-    if (stale.length > 0) {
-      this.log.info(`Removing ${stale.length} device(s) no longer on the account: ${stale.map((a) => a.displayName).join(', ')}`);
-      await matter.unregisterPlatformAccessories(PLUGIN_NAME, PLATFORM_NAME, stale);
+    const unwanted = stale.filter((a) => this.isUnwanted(a, home));
+    if (unwanted.length > 0) {
+      await this.removeAccessories(unwanted);
+    }
+    for (const accessory of stale.filter((a) => !unwanted.includes(a))) {
+      this.missing.set(accessory.UUID, { accessory, state: saved[accessory.UUID] });
+    }
+    if (this.missing.size > 0) {
+      const names = [...this.missing.values()].map(({ accessory }) => accessory.displayName).join(', ');
+      this.log.warn(`Missing from the Intuis account: ${names}. Kept in Apple Home for now, removed if still missing in 24 h.`);
     }
   }
 
@@ -630,6 +671,11 @@ export class IntuisEnergyPlatform implements DynamicPlatformPlugin {
     const data: Record<string, TrackerState> = {};
     for (const device of this.devices.values()) {
       data[device.uuid] = device.tracker.snapshot;
+    }
+    for (const [uuid, { state }] of this.missing) {
+      if (state) {
+        data[uuid] = state;
+      }
     }
     const tmp = `${this.statePath}.tmp`;
     // Readable by the Homebridge user only (it holds consumption history, no credential).

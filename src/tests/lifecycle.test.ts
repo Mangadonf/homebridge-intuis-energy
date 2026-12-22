@@ -192,7 +192,7 @@ interface Internals {
 }
 
 /** The plugin on a fake account: one radiator, a cloud that can be edited, and a state file kept between two runs. */
-async function account(state?: object) {
+async function account(state?: object, options: { config?: object; cached?: object[]; rooms?: Array<{ id: string; name: string }> } = {}) {
   const { mkdtemp, readFile, writeFile } = await import('node:fs/promises');
   const { join } = await import('node:path');
   const dir = await mkdtemp(join(tmpdir(), 'intuis-'));
@@ -201,7 +201,7 @@ async function account(state?: object) {
     await writeFile(file, JSON.stringify(state));
   }
   const cloud = {
-    rooms: [{ id: 'r1', name: 'Salon' }],
+    rooms: options.rooms ?? [{ id: 'r1', name: 'Salon' }],
     energyFails: false,
     homesFail: false,
     requests: [] as Array<{ begin: number; end: number }>,
@@ -235,7 +235,10 @@ async function account(state?: object) {
   const lines: string[] = [];
   const record = (level: string) => (message: string, ...args: unknown[]) => lines.push(`${level} ${[message, ...args].join(' ')}`);
   const log = { info: record('info'), warn: record('warn'), error: record('error'), debug: record('debug') };
-  const platform = new IntuisEnergyPlatform(log as never, { platform: 'IntuisEnergy', username: 'u', password: 'p' } as never, api as never) as unknown as Internals;
+  const platform = new IntuisEnergyPlatform(log as never, { platform: 'IntuisEnergy', username: 'u', password: 'p', ...options.config } as never, api as never) as unknown as Internals;
+  for (const a of options.cached ?? []) {
+    (platform as unknown as { configureMatterAccessory(a: object): void }).configureMatterAccessory(a);
+  }
   api.emit('didFinishLaunching');
   for (let i = 0; i < 200 && !lines.some((l) => l.includes('Reading energy every')); i++) {
     await new Promise((resolve) => setTimeout(resolve, 5));
@@ -298,10 +301,10 @@ test('once a day, a new room is published and a renamed one updated; nothing is 
   run.platform.homeReadAt -= 25 * hour;
   await run.platform.refreshHome();
   assert.deepEqual(run.infoUpdates, [{ UUID: roomUuid, displayName: 'Living room' }]);
-  const office = 'uuid:homebridge-intuis-energy:h1:room:r2';
-  assert.ok(run.registered.has(office));
+  const added = 'uuid:homebridge-intuis-energy:h1:room:r2';
+  assert.ok(run.registered.has(added));
   await run.platform.poll();
-  assert.ok(run.updates.some(([uuid]) => uuid === office));
+  assert.ok(run.updates.some(([uuid]) => uuid === added));
 
   // An incomplete answer or a failure leaves every accessory in place.
   run.cloud.rooms = [];
@@ -312,6 +315,45 @@ test('once a day, a new room is published and a renamed one updated; nothing is 
   await run.platform.refreshHome();
   assert.deepEqual(run.removed, []);
   assert.ok(run.lines.some((l) => l.startsWith('warn Reading the rooms and devices again failed')));
+  run.api.emit('shutdown');
+});
+
+const office = { UUID: 'uuid:homebridge-intuis-energy:h1:room:r2', displayName: 'Office', context: { kind: 'room', id: 'r2', homeId: 'h1' } };
+const officeState = { [office.UUID]: { baseWh: 7000, slots: {} } };
+
+test('a device missing at startup keeps its accessory and counter, and is removed only if still missing a day later', async () => {
+  const run = await account(officeState, { cached: [office] });
+  assert.deepEqual(run.removed, []);
+  assert.ok(run.lines.some((l) => l.startsWith('warn Missing from the Intuis account: Office.')));
+  assert.equal((await run.saved())[office.UUID].baseWh, 7000);
+  run.platform.homeReadAt -= 25 * hour;
+  await run.platform.refreshHome();
+  assert.deepEqual(run.removed, [office.UUID]);
+  run.api.emit('shutdown');
+});
+
+test('a device that comes back keeps its counter', async () => {
+  const run = await account(officeState, { cached: [office] });
+  run.cloud.rooms = [{ id: 'r1', name: 'Salon' }, { id: 'r2', name: 'Office' }];
+  run.platform.homeReadAt -= 25 * hour;
+  await run.platform.refreshHome();
+  await run.platform.poll();
+  assert.deepEqual(run.removed, []);
+  assert.ok(run.registered.has(office.UUID));
+  assert.ok(totalWh((await run.saved())[office.UUID]) > 7000);
+  run.api.emit('shutdown');
+});
+
+test('a room excluded in the settings is removed at once', async () => {
+  const rooms = [{ id: 'r1', name: 'Salon' }, { id: 'r2', name: 'Office' }];
+  const run = await account(officeState, { cached: [office], rooms, config: { excludeRooms: ['office'] } });
+  assert.deepEqual(run.removed, [office.UUID]);
+  run.api.emit('shutdown');
+});
+
+test('the accessory ids never change: Apple Home ties rooms and automations to them', async () => {
+  const run = await account();
+  assert.deepEqual([...run.registered.keys()], ['uuid:homebridge-intuis-energy:h1:room:r1']);
   run.api.emit('shutdown');
 });
 

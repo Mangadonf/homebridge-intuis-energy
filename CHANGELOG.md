@@ -4,7 +4,9 @@
 
 - **No energy lost after a long break.** The plugin only read the last `lookbackHours` (36 by default), so the consumption of a longer stop of Homebridge, or of a longer cloud outage, was never counted. It now starts again from the last successful read of each device, up to 30 days back. This works for breaks that start after the update to 0.3.0.
 - **The "Off-peak hours" sensor follows the switch within about 5 minutes**, instead of `pollInterval` (15 by default). The tariff period is now read on its own, every 5 minutes. An outage gives one warning in the log, not one per read.
-- **New and renamed rooms and water heaters are picked up without a restart.** The account is read again once a day. Nothing is removed by this daily read: a device that is really gone disappears at the next restart, as before.
+- **New and renamed rooms and water heaters are picked up without a restart.** The account is read again once a day. A renamed device stays the same accessory.
+- **Rooms and automations in Apple Home are better protected.** An update keeps every accessory, as before. In addition, a device missing from the Intuis answer at startup is no longer removed at once: it is kept, with its counter, and removed only if it is still missing a day later. A room excluded in the settings is still removed at once.
+- **Changing the measure resolution no longer counts recent energy twice.** Slots of different lengths overlapped, so up to `lookbackHours` of consumption could be added again.
 - Changing `lookbackHours` can no longer count old slots a second time.
 - Energy and status reads made at the same time share one sign-in.
 - Debug log: the latest slot of each device, and the meter manager's own indexes each time they change, to find out whether they are fresher than the energy measures, which arrive hours late.
