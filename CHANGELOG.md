@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.0 (2026-12-22)
+
+- **No energy lost after a long break.** The plugin only read the last `lookbackHours` (36 by default), so the consumption of a longer stop of Homebridge, or of a longer cloud outage, was never counted. It now starts again from the last successful read of each device, up to 30 days back. This works for breaks that start after the update to 0.3.0.
+- **The "Off-peak hours" sensor follows the switch within about 5 minutes**, instead of `pollInterval` (15 by default). The tariff period is now read on its own, every 5 minutes. An outage gives one warning in the log, not one per read.
+- **New and renamed rooms and water heaters are picked up without a restart.** The account is read again once a day. Nothing is removed by this daily read: a device that is really gone disappears at the next restart, as before.
+- Changing `lookbackHours` can no longer count old slots a second time.
+- Energy and status reads made at the same time share one sign-in.
+- Debug log: the latest slot of each device, and the meter manager's own indexes each time they change, to find out whether they are fresher than the energy measures, which arrive hours late.
+
 ## 0.2.2 (2026-12-19)
 
 The plugin is now **verified by Homebridge**. This release follows the review notes.

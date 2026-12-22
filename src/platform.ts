@@ -3,8 +3,8 @@ import path from 'node:path';
 
 import type { API, DynamicPlatformPlugin, Logging, MatterAccessory, PlatformAccessory, PlatformConfig } from 'homebridge';
 
-import { EnergyTracker, type TrackerState } from './energyTracker.js';
-import { type EnergySample, IntuisApiError, IntuisClient, type IntuisHome, isOffPeak, type MeasureTarget } from './intuisClient.js';
+import { EnergyTracker, type TrackerState, type TrackerUpdate } from './energyTracker.js';
+import { type EnergySample, IntuisApiError, IntuisClient, type IntuisHome, isOffPeak, type MeasureTarget, type MeterStatus } from './intuisClient.js';
 import { type IntuisEnergyConfig, MATTER_LABEL_MAX, PLATFORM_NAME, PLUGIN_NAME, PLUGIN_VERSION, SCALE_SECONDS } from './settings.js';
 
 /** getroommeasure error: "There is no relay thermostat device in this room". */
@@ -39,6 +39,13 @@ interface Device {
   fresh: boolean;
   /** The whole-home meter: it counts whole kWh, so its power is averaged over several hours. */
   meter: boolean;
+  accessory: MatterAccessory<DeviceContext>;
+}
+
+/** The answer of an energy read: the samples by target id, and the targets that could not be read. */
+interface EnergyRead {
+  samples: Map<string, EnergySample[]>;
+  failed: Set<string>;
 }
 
 /** Hours the meter's average power covers: whole-kWh steps make a 1 h average jump by 1 kW. */
@@ -47,17 +54,29 @@ const METER_POWER_HOURS = 4;
 const STARTUP_RETRY_MINUTES = [1, 5, 15, 30];
 /** A refused login (wrong password) is retried rarely, so the Intuis account is never locked by retries. */
 const AUTH_RETRY_MINUTES = 60;
+/** The tariff period is one small status read, so it is followed more closely than the energy. */
+const OFF_PEAK_POLL_MINUTES = 5;
+/** How often the rooms and devices of the account are read again. */
+const HOME_REFRESH_SECONDS = 24 * 3600;
+/** A device whose last successful read is older than this is read again from where it was left. */
+const CATCH_UP_AFTER_SECONDS = 3600;
+/** Longest break that is caught up. */
+export const CATCH_UP_MAX_SECONDS = 30 * 24 * 3600;
+/** The cloud answers at most 1024 points per device and call. */
+const MAX_SLOTS_PER_CALL = 1000;
 
 export class IntuisEnergyPlatform implements DynamicPlatformPlugin {
   private readonly config: IntuisEnergyConfig;
   private readonly cached = new Map<string, MatterAccessory>();
   private readonly devices = new Map<string, Device>();
   /** The off-peak contact sensor, when published: its UUID and the meter manager it follows. */
-  private offPeak?: { uuid: string; meterId: string; name: string; last?: boolean; busy?: boolean; accessory?: MatterAccessory<DeviceContext> };
+  private offPeak?: { uuid: string; meterId: string; name: string; last?: boolean; busy?: boolean; failing?: boolean; index?: string; accessory?: MatterAccessory<DeviceContext> };
   private readonly noMeasureRooms = new Set<string>();
   private client?: IntuisClient;
   private home?: IntuisHome;
+  private homeReadAt = 0;
   private timer?: NodeJS.Timeout;
+  private offPeakTimer?: NodeJS.Timeout;
   private retryTimer?: NodeJS.Timeout;
   private startAttempts = 0;
   private stopped = false;
@@ -66,6 +85,8 @@ export class IntuisEnergyPlatform implements DynamicPlatformPlugin {
   private readonly scale: string;
   private readonly step: number;
   private readonly lookbackSeconds: number;
+  /** How long a slot stays open to late revisions: the period read at each poll, with a margin for slot alignment. */
+  private readonly windowSeconds: number;
 
   constructor(
     private readonly log: Logging,
@@ -76,6 +97,7 @@ export class IntuisEnergyPlatform implements DynamicPlatformPlugin {
     this.scale = this.config.scale && SCALE_SECONDS[this.config.scale] ? this.config.scale : '1hour';
     this.step = SCALE_SECONDS[this.scale];
     this.lookbackSeconds = Math.min(Math.max(this.config.lookbackHours ?? 36, 2), 72) * 3600;
+    this.windowSeconds = this.lookbackSeconds + 2 * this.step;
     this.statePath = path.join(api.user.storagePath(), 'intuis-energy.json');
 
     api.on('didFinishLaunching', () => void this.launch());
@@ -83,6 +105,7 @@ export class IntuisEnergyPlatform implements DynamicPlatformPlugin {
       this.stopped = true;
       clearTimeout(this.retryTimer);
       clearInterval(this.timer);
+      clearInterval(this.offPeakTimer);
     });
   }
 
@@ -170,6 +193,7 @@ export class IntuisEnergyPlatform implements DynamicPlatformPlugin {
       this.log.warn(`Several homes on this account, using "${home.name}". Set homeId to pick another one.`);
     }
     this.home = home;
+    this.homeReadAt = unixNow();
     this.log.info(`Home "${home.name}" (homeId ${home.id}), read-only Intuis connection.`);
 
     const saved = await this.loadState();
@@ -183,7 +207,10 @@ export class IntuisEnergyPlatform implements DynamicPlatformPlugin {
     if (this.stopped) {
       return;
     }
-    this.timer = setInterval(() => void this.poll().then(() => this.pollOffPeak()), minutes * 60_000);
+    this.timer = setInterval(() => void this.refreshHome().then(() => this.poll()), minutes * 60_000);
+    if (this.offPeak) {
+      this.startOffPeakTimer();
+    }
     this.log.info(`Reading energy every ${minutes} min (scale ${this.scale}, ${this.devices.size} device(s)).`);
   }
 
@@ -267,6 +294,93 @@ export class IntuisEnergyPlatform implements DynamicPlatformPlugin {
     }
   }
 
+  private startOffPeakTimer(): void {
+    clearInterval(this.offPeakTimer);
+    this.offPeakTimer = setInterval(() => void this.pollOffPeak(), OFF_PEAK_POLL_MINUTES * 60_000);
+  }
+
+  /**
+   * Once a day, reads the rooms and devices of the account again: a new one is published and a renamed one gets its new
+   * name, without a restart. Never throws. Nothing is removed here: an incomplete cloud answer must not delete an
+   * accessory and the automations that use it. A device that is really gone is removed at the next restart.
+   */
+  private async refreshHome(): Promise<void> {
+    const now = unixNow();
+    if (!this.client || !this.home || now - this.homeReadAt < HOME_REFRESH_SECONDS) {
+      return;
+    }
+    // Set first: a failed read is tried again the next day, and two refreshes never overlap.
+    this.homeReadAt = now;
+    try {
+      const homeId = this.home.id;
+      const home = (await this.client.getHomes()).find((h) => h.id === homeId);
+      if (!home || this.stopped) {
+        return;
+      }
+      const matter = this.api.matter!;
+      const added: Device[] = [];
+      const renamed: Device[] = [];
+      for (const target of this.discoverTargets(home)) {
+        const device = this.createDevice(home, target);
+        const known = this.devices.get(device.uuid);
+        if (!known) {
+          added.push(device);
+        } else if (known.name !== device.name || known.accessory.model !== device.accessory.model) {
+          this.log.info(`Device updated: ${known.name} is now ${device.name} (${device.accessory.model})`);
+          known.name = device.name;
+          known.accessory.displayName = device.name;
+          known.accessory.model = device.accessory.model;
+          renamed.push(known);
+        }
+      }
+      this.home = home;
+      if (renamed.length > 0) {
+        await matter.updatePlatformAccessories(renamed.map((d) => d.accessory));
+      }
+      if (added.length > 0) {
+        await matter.registerPlatformAccessories(PLUGIN_NAME, PLATFORM_NAME, added.map((d) => d.accessory));
+        for (const device of added) {
+          this.devices.set(device.uuid, device);
+          this.log.info(`New device: ${device.name} (${device.accessory.model})`);
+        }
+      }
+    } catch (error) {
+      this.log.warn('Reading the rooms and devices again failed, next try in 24 h:', errorMessage(error));
+    }
+  }
+
+  /** A device and its Matter accessory, not registered yet. */
+  private createDevice(home: IntuisHome, { target, name, model, meter }: Target, saved?: TrackerState): Device {
+    const matter = this.api.matter!;
+    const uuid = matter.uuid.generate(`${PLUGIN_NAME}:${home.id}:${target.kind}:${target.id}`);
+    const tracker = new EnergyTracker(saved, this.windowSeconds);
+    const displayName = name.length > MATTER_LABEL_MAX ? name.slice(0, MATTER_LABEL_MAX).trimEnd() : name;
+    const clusters: MatterAccessory['clusters'] = {
+      electricalEnergyMeasurement: {
+        cumulativeEnergyImported: { energy: toMilli(tracker.cumulativeWh) },
+        // Declaring it at registration turns on the PeriodicEnergy feature.
+        periodicEnergyImported: { energy: 0 },
+      },
+    };
+    // The ElectricalMeter device type requires the power cluster, even when no power is published.
+    if (this.config.exposePower !== false || meter) {
+      clusters.electricalPowerMeasurement = { activePower: null };
+    }
+    const accessory: MatterAccessory<DeviceContext> = {
+      UUID: uuid,
+      displayName,
+      // A meter is what Apple Home treats as the whole-home consumption; everything else is a partial load.
+      deviceType: meter ? matter.deviceTypes.ElectricalMeter : matter.deviceTypes.ElectricalSensor,
+      manufacturer: 'Intuis',
+      model,
+      serialNumber: target.id.slice(0, 32),
+      firmwareRevision: PLUGIN_VERSION,
+      context: { kind: target.kind, id: target.id, homeId: home.id },
+      clusters,
+    };
+    return { uuid, name: displayName, target, tracker, fresh: true, meter: meter === true, accessory };
+  }
+
   private async registerAccessories(
     home: IntuisHome,
     targets: Array<Target>,
@@ -274,39 +388,14 @@ export class IntuisEnergyPlatform implements DynamicPlatformPlugin {
     offPeak?: { meterId: string; offPeak?: boolean },
   ): Promise<void> {
     const matter = this.api.matter!;
-    const window = this.lookbackSeconds + 2 * this.step;
     const accessories: MatterAccessory<DeviceContext>[] = [];
 
-    for (const { target, name, model, meter } of targets) {
-      const uuid = matter.uuid.generate(`${PLUGIN_NAME}:${home.id}:${target.kind}:${target.id}`);
-      const tracker = new EnergyTracker(saved[uuid], window);
-      const displayName = name.length > MATTER_LABEL_MAX ? name.slice(0, MATTER_LABEL_MAX).trimEnd() : name;
-      this.devices.set(uuid, { uuid, name: displayName, target, tracker, fresh: true, meter: meter === true });
-
-      const clusters: MatterAccessory['clusters'] = {
-        electricalEnergyMeasurement: {
-          cumulativeEnergyImported: { energy: toMilli(tracker.cumulativeWh) },
-          // Declaring it at registration turns on the PeriodicEnergy feature.
-          periodicEnergyImported: { energy: 0 },
-        },
-      };
-      // The ElectricalMeter device type requires the power cluster, even when no power is published.
-      if (this.config.exposePower !== false || meter) {
-        clusters.electricalPowerMeasurement = { activePower: null };
-      }
-      accessories.push({
-        UUID: uuid,
-        displayName,
-        // A meter is what Apple Home treats as the whole-home consumption; everything else is a partial load.
-        deviceType: meter ? matter.deviceTypes.ElectricalMeter : matter.deviceTypes.ElectricalSensor,
-        manufacturer: 'Intuis',
-        model,
-        serialNumber: target.id.slice(0, 32),
-        firmwareRevision: PLUGIN_VERSION,
-        context: { kind: target.kind, id: target.id, homeId: home.id },
-        clusters,
-      });
-      this.log.info(`Device: ${displayName} (${model})`);
+    for (const target of targets) {
+      const uuid = matter.uuid.generate(`${PLUGIN_NAME}:${home.id}:${target.target.kind}:${target.target.id}`);
+      const device = this.createDevice(home, target, saved[uuid]);
+      this.devices.set(device.uuid, device);
+      accessories.push(device.accessory);
+      this.log.info(`Device: ${device.name} (${device.accessory.model})`);
     }
 
     if (offPeak) {
@@ -343,14 +432,38 @@ export class IntuisEnergyPlatform implements DynamicPlatformPlugin {
     }
   }
 
-  private async fetchSamples(targets: MeasureTarget[], begin: number, end: number): Promise<Map<string, EnergySample[]>> {
+  /** Reads a period of any length, in as many calls as the cloud's limit needs. A target must be read in full to count. */
+  private async readEnergy(targets: MeasureTarget[], begin: number, end: number): Promise<EnergyRead> {
+    const samples = new Map<string, EnergySample[]>();
+    const failed = new Set<string>();
+    const span = MAX_SLOTS_PER_CALL * this.step;
+    for (let from = begin; from < end && !this.stopped; from += span) {
+      const wanted = targets.filter((t) => !failed.has(t.id));
+      if (wanted.length === 0) {
+        break;
+      }
+      const part = await this.fetchSamples(wanted, from, Math.min(from + span, end));
+      part.failed.forEach((id) => failed.add(id));
+      for (const [id, found] of part.samples) {
+        samples.set(id, [...(samples.get(id) ?? []), ...found]);
+      }
+    }
+    if (this.stopped) {
+      targets.forEach((t) => failed.add(t.id));
+    }
+    return { samples, failed };
+  }
+
+  private async fetchSamples(targets: MeasureTarget[], begin: number, end: number): Promise<EnergyRead> {
     const client = this.client!;
     const homeId = this.home!.id;
     let result = new Map<string, EnergySample[]>();
+    const failed = new Set<string>();
     try {
       result = await client.getHomeEnergy(homeId, targets, this.scale, begin, end);
     } catch (error) {
       this.debug('gethomemeasure failed, falling back to one room per call:', errorMessage(error));
+      targets.filter((t) => t.kind === 'module').forEach((t) => failed.add(t.id));
     }
     // Fallback, one room per call. A water heater only answers at module level (above).
     for (const target of targets) {
@@ -369,10 +482,11 @@ export class IntuisEnergyPlatform implements DynamicPlatformPlugin {
           this.noMeasureRooms.add(target.id);
         } else {
           this.debug(`getroommeasure ${target.id} :`, errorMessage(error));
+          failed.add(target.id);
         }
       }
     }
-    return result;
+    return { samples: result, failed };
   }
 
   private async poll(): Promise<void> {
@@ -381,22 +495,46 @@ export class IntuisEnergyPlatform implements DynamicPlatformPlugin {
     }
     this.polling = true;
     try {
-      const now = Math.floor(Date.now() / 1000);
-      const begin = Math.floor((now - this.lookbackSeconds) / this.step) * this.step;
+      const now = unixNow();
+      const align = (time: number) => Math.floor(time / this.step) * this.step;
       const devices = [...this.devices.values()];
-      const samples = await this.fetchSamples(
-        devices.map((d) => d.target),
-        begin,
-        now,
-      );
+      // A device not read for a while (Homebridge stopped, cloud down) is read from where it was left.
+      const missed = (d: Device) => now - this.windowSeconds - d.tracker.openFrom(now);
+      const isLate = (d: Device) => missed(d) > CATCH_UP_AFTER_SECONDS;
+      const late = devices.filter(isLate);
+      const samples = new Map<string, EnergySample[]>();
+      const failed = new Set<string>();
+      const read = async (group: Device[], begin: number) => {
+        if (group.length === 0) {
+          return;
+        }
+        const part = await this.readEnergy(group.map((d) => d.target), align(begin), now);
+        part.samples.forEach((found, id) => samples.set(id, found));
+        part.failed.forEach((id) => failed.add(id));
+      };
+      await read(devices.filter((d) => !isLate(d)), now - this.lookbackSeconds);
+      const catchUpFrom = Math.max(Math.min(...late.map((d) => d.tracker.openFrom(now))), now - CATCH_UP_MAX_SECONDS);
+      await read(late, catchUpFrom);
+      if (this.stopped) {
+        return;
+      }
+      // Only a break longer than the usual window is worth a line: a shorter one never lost anything.
+      if (late.some((d) => missed(d) > this.lookbackSeconds && !failed.has(d.target.id))) {
+        this.log.info(`Catching up after a long break: energy read again from ${new Date(catchUpFrom * 1000).toISOString()}.`);
+      }
       const matter = this.api.matter!;
 
       for (const device of devices) {
         const found = samples.get(device.target.id) ?? [];
         const powerSlots = device.meter ? Math.ceil((METER_POWER_HOURS * 3600) / this.step) : 1;
-        const update = device.tracker.apply(found, this.step, now, powerSlots);
+        // A failed read leaves the tracker as it was: the next one starts again from the last success.
+        const update: TrackerUpdate = failed.has(device.target.id)
+          ? { cumulativeWh: device.tracker.cumulativeWh, deltaWh: 0 }
+          : device.tracker.apply(found, this.step, now, powerSlots);
+        const latest = update.latestSlotStart === undefined ? 'none' : new Date(update.latestSlotStart * 1000).toISOString();
         this.debug(
-          `${device.name}: ${found.length} slot(s), +${update.deltaWh.toFixed(0)} Wh, total ${(update.cumulativeWh / 1000).toFixed(3)} kWh`,
+          `${device.name}: ${failed.has(device.target.id) ? 'read failed' : `${found.length} slot(s)`}, +${update.deltaWh.toFixed(0)} Wh, ` +
+            `total ${(update.cumulativeWh / 1000).toFixed(3)} kWh, latest slot ${latest}`,
         );
 
         if (update.deltaWh > 0 || device.fresh) {
@@ -438,10 +576,13 @@ export class IntuisEnergyPlatform implements DynamicPlatformPlugin {
     sensor.busy = true;
     try {
       const status = (await this.client.getMeterStatus(this.home.id)).get(sensor.meterId);
+      sensor.failing = false;
+      this.logMeterIndex(sensor, status);
       const offPeak = isOffPeak(status?.mode);
       if (offPeak === undefined && sensor.last === undefined && status !== undefined) {
         // Kept at startup because the read failed, but the meter reports no peak/off-peak period: the sensor has no use.
         this.offPeak = undefined;
+        clearInterval(this.offPeakTimer);
         this.log.info(`Meter manager: no peak/off-peak period reported (subscription ${status.subscription ?? 'unknown'}), removing the off-peak sensor.`);
         if (sensor.accessory) {
           await this.api.matter!.unregisterPlatformAccessories(PLUGIN_NAME, PLATFORM_NAME, [sensor.accessory]);
@@ -455,9 +596,24 @@ export class IntuisEnergyPlatform implements DynamicPlatformPlugin {
       await this.api.matter!.updateAccessoryState(sensor.uuid, 'booleanState', { stateValue: offPeak });
       this.log.info(`${sensor.name}: ${offPeak ? 'off-peak' : 'peak'} period started.`);
     } catch (error) {
-      this.log.warn('Meter status read failed:', errorMessage(error));
+      // Read every few minutes: an outage is worth one warning, not one per read.
+      if (sensor.failing) {
+        this.debug('Meter status read failed:', errorMessage(error));
+      } else {
+        this.log.warn('Meter status read failed:', errorMessage(error));
+      }
+      sensor.failing = true;
     } finally {
       sensor.busy = false;
+    }
+  }
+
+  /** Debug only: when the meter's own indexes move, to compare them with the energy measures, which arrive hours late. */
+  private logMeterIndex(sensor: { index?: string }, status: MeterStatus | undefined): void {
+    const text = `peak ${status?.indexPeak ?? 'none'}, off-peak ${status?.indexOffPeak ?? 'none'}`;
+    if (text !== sensor.index) {
+      sensor.index = text;
+      this.debug(`Meter index: ${text}`);
     }
   }
 
@@ -507,6 +663,8 @@ export function sanitizeConfig(raw: PlatformConfig): IntuisEnergyConfig {
     debug: raw.debug === true,
   };
 }
+
+const unixNow = () => Math.floor(Date.now() / 1000);
 
 /** Matter electrical attributes are in milli-units (mW, mWh). */
 const toMilli = (value: number) => Math.round(value * 1000);

@@ -45,13 +45,55 @@ test('tracker is monotonic, counts late revisions once, folds old slots', () => 
   assert.equal(u.periodStart, 3600);
 
   // Far later: old slots are folded into the base, total kept, re-reads of them ignored.
+  t.apply([], step, 20 * step);
   u = t.apply([{ start: 0, wh: 999 }], step, 20 * step);
   assert.equal(u.cumulativeWh, 200);
-  assert.deepEqual(t.snapshot, { baseWh: 200, slots: {} });
+  assert.deepEqual(t.snapshot, { baseWh: 200, slots: {}, closedBefore: 10 * step });
 
   // Restored from saved state.
   const restored = new EnergyTracker(t.snapshot, 10 * step);
   assert.equal(restored.cumulativeWh, 200);
+});
+
+test('after a long break, the missed slots are counted once and the closed ones never again', () => {
+  const step = 3600;
+  const t = new EnergyTracker(undefined, 10 * step);
+  t.apply([{ start: 5 * step, wh: 100 }, { start: 19 * step, wh: 10 }], step, 10 * step);
+  t.apply([{ start: 19 * step, wh: 10 }], step, 20 * step);
+  assert.equal(t.cumulativeWh, 110);
+
+  // Back 100 hours later, with the state read from disk: everything since the last read is still open.
+  const back = new EnergyTracker(JSON.parse(JSON.stringify(t.snapshot)), 10 * step);
+  const now = 120 * step;
+  assert.equal(back.openFrom(now), 10 * step);
+  const missed = [{ start: 5 * step, wh: 100 }, { start: 19 * step, wh: 30 }, { start: 60 * step, wh: 500 }, { start: 119 * step, wh: 7 }];
+  const u = back.apply(missed, step, now);
+  assert.equal(u.deltaWh, 20 + 500 + 7);
+  assert.equal(back.apply(missed, step, now).deltaWh, 0);
+  assert.deepEqual(back.snapshot, { baseWh: 630, slots: { [String(119 * step)]: 7 }, closedBefore: 110 * step });
+
+  // Neither a clock set back nor a longer window reopens a closed slot.
+  assert.equal(back.apply([{ start: 60 * step, wh: 500 }], step, 112 * step).deltaWh, 0);
+  assert.equal(new EnergyTracker(back.snapshot, 100 * step).apply([{ start: 60 * step, wh: 500 }], step, now).deltaWh, 0);
+  // A limit in the future (damaged file, wrong clock) does not stop the counter.
+  assert.equal(new EnergyTracker({ baseWh: 0, slots: {}, closedBefore: 9e9 }, 10 * step).apply([{ start: 119 * step, wh: 7 }], step, now).deltaWh, 7);
+  // A file written before 0.3.0 has no limit: the usual window applies.
+  assert.equal(new EnergyTracker({ baseWh: 0, slots: {} }, 10 * step).openFrom(now), 110 * step);
+});
+
+test('calls made at the same time share one token request', async () => {
+  let logins = 0;
+  const fetchImpl = (async (url: string | URL) => {
+    if (String(url).endsWith('/oauth2/token')) {
+      logins++;
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      return Response.json({ access_token: 'tok', expires_in: 3600 });
+    }
+    return Response.json({ body: {} });
+  }) as typeof fetch;
+  const client = new IntuisClient({ username: 'u', password: 'p', log: { debug() {}, info() {}, warn() {}, error() {} }, fetchImpl });
+  await Promise.all([client.getHomes(), client.getMeterStatus('h1')]);
+  assert.equal(logins, 1);
 });
 
 test('client logs in, reads homes and home energy (mocked cloud)', async () => {
@@ -160,13 +202,13 @@ test('meter status: the tariff period of the meter manager drives the off-peak s
         { id: 'g1', type: 'NMG' },
         // Shape seen on a real account (battery fields ignored: the meter manager is USB powered).
         { id: 't1', type: 'NMT', current_electrical_mode: 'HC', electrical_subscription: 'hc', battery_percent: 10, power_index_hc: 41889 },
-        { id: 't2', type: 'NMT', current_electrical_mode: 42, electrical_subscription: 'hc\n[Intuis] fake log line' },
+        { id: 't2', type: 'NMT', current_electrical_mode: 42, electrical_subscription: 'hc\n[Intuis] fake log line', power_index_hp: '12\nx', power_index_hc: -1 },
       ],
     },
   };
   const status = parseMeterStatus(body);
-  assert.deepEqual(status.get('t1'), { mode: 'hc', subscription: 'hc' });
-  assert.deepEqual(status.get('t2'), { mode: undefined, subscription: undefined });
+  assert.deepEqual(status.get('t1'), { mode: 'hc', subscription: 'hc', indexPeak: undefined, indexOffPeak: 41889 });
+  assert.deepEqual(status.get('t2'), { mode: undefined, subscription: undefined, indexPeak: undefined, indexOffPeak: undefined });
   assert.equal(status.has('g1'), false);
   assert.equal(isOffPeak('hc'), true);
   assert.equal(isOffPeak('hp'), false);

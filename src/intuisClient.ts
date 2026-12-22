@@ -58,6 +58,9 @@ export interface MeterStatus {
   mode?: string;
   /** Tariff subscription, e.g. "hc" (peak/off-peak) or "base". */
   subscription?: string;
+  /** Meter indexes as reported (unit not documented, probably kWh). Only logged for now, to learn how fresh they are. */
+  indexPeak?: number;
+  indexOffPeak?: number;
 }
 
 /** One measured slot: its start (UNIX seconds) and the energy in Wh. */
@@ -111,6 +114,8 @@ export class IntuisClient {
   private expiresAt = 0;
   /** Set when Intuis refused the password: no password login is sent again before `until`. */
   private loginRefused?: { error: IntuisApiError; until: number };
+  /** The token request in progress, shared by calls made at the same time. */
+  private tokenPending?: Promise<string>;
   private readonly fetch: typeof fetch;
 
   constructor(private readonly options: ClientOptions) {
@@ -198,6 +203,14 @@ export class IntuisClient {
     if (this.accessToken && Date.now() < this.expiresAt) {
       return this.accessToken;
     }
+    // The energy and off-peak reads run on their own timers: one login or refresh serves both.
+    this.tokenPending ??= this.renewToken().finally(() => {
+      this.tokenPending = undefined;
+    });
+    return this.tokenPending;
+  }
+
+  private async renewToken(): Promise<string> {
     if (this.refreshToken) {
       try {
         await this.tokenRequest({ grant_type: 'refresh_token', refresh_token: this.refreshToken });
@@ -243,8 +256,11 @@ export class IntuisClient {
       }
       if ((resp.status === 401 || resp.status === 403) && !relogged) {
         relogged = true;
-        this.accessToken = undefined;
-        this.refreshToken = undefined;
+        // Another call may already have replaced the refused token.
+        if (this.accessToken === token) {
+          this.accessToken = undefined;
+          this.refreshToken = undefined;
+        }
         attempt--;
         continue;
       }
@@ -338,6 +354,7 @@ export class IntuisClient {
   /**
    * Energy of several rooms and modules in one call, as the mobile app does.
    * Returns the samples by target id. A target the cloud left out is absent from the map.
+   * An answer without the home is an error, not an absence of consumption.
    */
   async getHomeEnergy(homeId: string, targets: MeasureTarget[], scale: string, begin: number, end: number): Promise<Map<string, EnergySample[]>> {
     const type = ENERGY_TYPES.join(',');
@@ -357,7 +374,7 @@ export class IntuisClient {
     const home = isRecord(data.body) && isRecord(data.body.home) ? data.body.home : undefined;
     const result = new Map<string, EnergySample[]>();
     if (!home) {
-      return result;
+      throw new IntuisApiError('/api/gethomemeasure: answer without home');
     }
     const step = scaleSeconds(scale);
     for (const part of ['rooms', 'modules'] as const) {
@@ -506,7 +523,13 @@ export function parseMeterStatus(body: unknown): Map<string, MeterStatus> {
     }
     // Cloud text ends up in the log: keep only short plain codes such as "hp", "hc" or "base".
     const text = (v: unknown) => (typeof v === 'string' && /^[a-z0-9_-]{1,32}$/i.test(v) ? v.toLowerCase() : undefined);
-    result.set(m.id, { mode: text(m.current_electrical_mode), subscription: text(m.electrical_subscription) });
+    const index = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= Number.MAX_SAFE_INTEGER ? v : undefined);
+    result.set(m.id, {
+      mode: text(m.current_electrical_mode),
+      subscription: text(m.electrical_subscription),
+      indexPeak: index(m.power_index_hp),
+      indexOffPeak: index(m.power_index_hc),
+    });
   }
   return result;
 }

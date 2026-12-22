@@ -6,6 +6,8 @@ export interface TrackerState {
   baseWh: number;
   /** Recent slots, by start (UNIX seconds), still open to late revisions (Wh). */
   slots: Record<string, number>;
+  /** Slots that start before this (UNIX seconds) are closed: in `baseWh`, never counted again. Absent before 0.3.0. */
+  closedBefore?: number;
 }
 
 export interface TrackerUpdate {
@@ -27,6 +29,9 @@ export interface TrackerUpdate {
  * Each poll re-reads the last hours; a slot's value can only grow (late data arrives,
  * never retracted), so a slot is counted at its largest value seen. Slots older than
  * the revision window move into `baseWh` and are no longer stored.
+ *
+ * That limit only moves on a successful read: after a long break, every slot missed
+ * since then is still open and can be counted.
  */
 export class EnergyTracker {
   private state: TrackerState;
@@ -44,7 +49,7 @@ export class EnergyTracker {
     if (typeof state !== 'object' || state === null) {
       return { baseWh: 0, slots: {} };
     }
-    const { baseWh, slots } = state as Partial<TrackerState>;
+    const { baseWh, slots, closedBefore } = state as Partial<TrackerState>;
     if (!wh(baseWh) || typeof slots !== 'object' || slots === null || Array.isArray(slots)) {
       return { baseWh: 0, slots: {} };
     }
@@ -54,11 +59,17 @@ export class EnergyTracker {
         kept[key] = value;
       }
     }
-    return { baseWh: baseWh as number, slots: kept };
+    return { baseWh: baseWh as number, slots: kept, ...(wh(closedBefore) ? { closedBefore } : {}) };
   }
 
   get snapshot(): TrackerState {
-    return { baseWh: this.state.baseWh, slots: { ...this.state.slots } };
+    return { ...this.state, slots: { ...this.state.slots } };
+  }
+
+  /** Start of the oldest slot that can still be counted (UNIX seconds). A limit in the future (wrong clock) is ignored. */
+  openFrom(now: number): number {
+    const { closedBefore } = this.state;
+    return closedBefore !== undefined && closedBefore <= now ? closedBefore : now - this.windowSeconds;
   }
 
   get cumulativeWh(): number {
@@ -66,7 +77,8 @@ export class EnergyTracker {
   }
 
   /**
-   * Merge freshly read samples. `now` and `step` are in seconds.
+   * Merge the samples of a successful read. `now` and `step` are in seconds. Do not call it after a failed read:
+   * it closes older slots, and the energy of the missed slots could no longer be counted.
    * `powerSlots` is how many finished slots the average power covers (1 = the latest slot only):
    * a meter that counts whole kWh needs several slots for a usable power figure.
    */
@@ -75,10 +87,11 @@ export class EnergyTracker {
     let periodStart: number | undefined;
     let periodEnd: number | undefined;
     const horizon = now - this.windowSeconds;
+    const oldestOpen = this.openFrom(now);
 
     for (const { start, wh } of samples) {
       // A slot already folded into the base (or in the future) is never counted twice.
-      if (start < horizon || start > now) {
+      if (start < oldestOpen || start > now) {
         continue;
       }
       const key = String(start);
@@ -102,6 +115,8 @@ export class EnergyTracker {
         delete this.state.slots[key];
       }
     }
+    // Never backwards: a clock set back or a longer window must not reopen slots already in the base.
+    this.state.closedBefore = Math.max(horizon, oldestOpen, 0);
 
     // Only a finished slot gives a meaningful average power.
     const latest = samples.filter((s) => s.start + step <= now).reduce<EnergySample | undefined>((best, s) => (!best || s.start > best.start ? s : best), undefined);
