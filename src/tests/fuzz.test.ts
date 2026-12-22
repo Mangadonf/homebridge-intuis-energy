@@ -103,6 +103,25 @@ test('EnergyTracker: the cumulative counter never decreases, whatever the cloud 
   );
 });
 
+test('EnergyTracker: any change of resolution counts each hour once, at its largest value', () => {
+  const minutes = fc.array(fc.integer({ min: 0, max: 50 }), { minLength: 12 * 24, maxLength: 12 * 24 });
+  fc.assert(
+    fc.property(minutes, fc.array(fc.tuple(fc.constantFrom(300, 1800, 3600), fc.integer({ min: 1, max: 24 })), { minLength: 1, maxLength: 6 }), (use, reads) => {
+      let t = new EnergyTracker(undefined, 38 * 3600);
+      let seen = 0;
+      for (const [step, hours] of reads) {
+        const bySlot = new Map<number, number>();
+        use.slice(0, hours * 12).forEach((wh, i) => bySlot.set(Math.floor((i * 300) / step) * step, (bySlot.get(Math.floor((i * 300) / step) * step) ?? 0) + wh));
+        t.apply([...bySlot].map(([start, wh]) => ({ start, wh })), step, 24 * 3600);
+        seen = Math.max(seen, hours);
+        assert.equal(t.cumulativeWh, use.slice(0, seen * 12).reduce((a, b) => a + b, 0));
+        t = new EnergyTracker(JSON.parse(JSON.stringify(t.snapshot)), 38 * 3600);
+      }
+    }),
+    { numRuns: 500 },
+  );
+});
+
 test('parseMeterStatus: arbitrary JSON never throws and only yields short plain codes', () => {
   fc.assert(
     fc.property(fc.jsonValue(), (body) => {

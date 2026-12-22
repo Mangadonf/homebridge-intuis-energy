@@ -111,7 +111,7 @@
     <table class="iea-table">
       <tbody>
         <tr><th>Home ID</th><td>Only if the account has several homes. The IDs are listed in the log at startup.</td></tr>
-        <tr><th>Polling</th><td>Interval (5 to 1440 minutes, default 15), measure resolution (1 hour recommended) and catch-up window: each poll reads the last hours again, so late data is still counted, once.</td></tr>
+        <tr><th>Polling</th><td>Interval (5 to 1440 minutes, default 15), measure resolution (1 hour recommended) and catch-up window: each poll reads the last hours again, so late data is still counted, once. After a longer break, the missed energy is read again, up to 30 days back.</td></tr>
         <tr><th>Average power</th><td>Average over the latest measured slot, not an instantaneous reading. For the home meter, over the last 4 hours.</td></tr>
         <tr><th>Devices</th><td>Turn the home meter and the off-peak hours sensor on or off, add a name prefix, or ignore rooms (for example a pilot-wire room with no consumption data).</td></tr>
         <tr><th>Advanced</th><td>Leave the client ID and secret empty. Debug logging details each poll.</td></tr>

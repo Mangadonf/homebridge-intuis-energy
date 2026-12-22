@@ -185,6 +185,188 @@ test('a sensor kept after a failed read is removed once the meter reports no pea
   run.api.emit('shutdown');
 });
 
+interface Internals {
+  poll(): Promise<void>;
+  refreshHome(): Promise<void>;
+  homeReadAt: number;
+}
+
+/** The plugin on a fake account: one radiator, a cloud that can be edited, and a state file kept between two runs. */
+async function account(state?: object, options: { config?: object; cached?: object[]; rooms?: Array<{ id: string; name: string }> } = {}) {
+  const { mkdtemp, readFile, writeFile } = await import('node:fs/promises');
+  const { join } = await import('node:path');
+  const dir = await mkdtemp(join(tmpdir(), 'intuis-'));
+  const file = join(dir, 'intuis-energy.json');
+  if (state) {
+    await writeFile(file, JSON.stringify(state));
+  }
+  const cloud = {
+    rooms: options.rooms ?? [{ id: 'r1', name: 'Salon' }],
+    energyFails: false,
+    homesFail: false,
+    requests: [] as Array<{ begin: number; end: number }>,
+  };
+  globalThis.fetch = (async (url: string | URL, init?: RequestInit) => {
+    const u = String(url);
+    if (u.endsWith('/oauth2/token')) {
+      return Response.json({ access_token: 'token', expires_in: 3600 });
+    }
+    if (u.includes('/api/homesdata')) {
+      if (cloud.homesFail) {
+        return Response.json({ error: { code: 1, message: 'nope' } }, { status: 400 });
+      }
+      const modules = [{ id: 'g1', type: 'NMG' }, ...cloud.rooms.map((r) => ({ id: `m${r.id}`, type: 'NMH', bridge: 'g1', room_id: r.id }))];
+      return Response.json({ body: { homes: [{ id: 'h1', name: 'Home', rooms: cloud.rooms, modules }] } });
+    }
+    if (cloud.energyFails) {
+      return Response.json({ error: { code: 9, message: 'down' } }, { status: 400 });
+    }
+    // 100 Wh in every hour asked for.
+    const body = JSON.parse(String(init?.body)) as { date_begin: number; date_end: number; home: { rooms: Array<{ id: string }> } };
+    cloud.requests.push({ begin: body.date_begin, end: body.date_end });
+    const hours = Math.ceil((body.date_end - body.date_begin) / 3600);
+    const measures = [{ beg_time: body.date_begin, step_time: 3600, value: Array.from({ length: hours }, () => [100, null, null, null]) }];
+    return Response.json({ body: { home: { id: 'h1', rooms: body.home.rooms.map((r) => ({ id: r.id, measures })) } } });
+  }) as typeof fetch;
+  const double = matterDouble();
+  const infoUpdates: Array<{ UUID: string; displayName: string }> = [];
+  const matter = { ...double.matter, updatePlatformAccessories: async (list: Array<{ UUID: string; displayName: string }>) => list.forEach((a) => infoUpdates.push({ UUID: a.UUID, displayName: a.displayName })) };
+  const api = Object.assign(new EventEmitter(), { isMatterEnabled: () => true, matter, user: { storagePath: () => dir } });
+  const lines: string[] = [];
+  const record = (level: string) => (message: string, ...args: unknown[]) => lines.push(`${level} ${[message, ...args].join(' ')}`);
+  const log = { info: record('info'), warn: record('warn'), error: record('error'), debug: record('debug') };
+  const platform = new IntuisEnergyPlatform(log as never, { platform: 'IntuisEnergy', username: 'u', password: 'p', ...options.config } as never, api as never) as unknown as Internals;
+  for (const a of options.cached ?? []) {
+    (platform as unknown as { configureMatterAccessory(a: object): void }).configureMatterAccessory(a);
+  }
+  api.emit('didFinishLaunching');
+  for (let i = 0; i < 200 && !lines.some((l) => l.includes('Reading energy every')); i++) {
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+  const saved = async () => JSON.parse(await readFile(file, 'utf8')) as Record<string, { baseWh: number; slots: Record<string, number>; closedBefore: number }>;
+  return { ...double, cloud, infoUpdates, lines, api, platform, saved };
+}
+
+const roomUuid = 'uuid:homebridge-intuis-energy:h1:room:r1';
+const hour = 3600;
+const thisHour = () => Math.floor(Date.now() / 1000 / hour) * hour;
+const totalWh = (s: { baseWh: number; slots: Record<string, number> }) => s.baseWh + Object.values(s.slots).reduce((a, b) => a + b, 0);
+
+test('the energy of a break longer than the catch-up window is read again at startup', async () => {
+  const closedBefore = thisHour() - 10 * 24 * hour;
+  const run = await account({ [roomUuid]: { baseWh: 5000, slots: {}, closedBefore } });
+  assert.equal(run.cloud.requests[0].begin, closedBefore);
+  const saved = (await run.saved())[roomUuid];
+  // Ten days of full hours, and the hour in progress.
+  assert.equal(totalWh(saved), 5000 + (10 * 24 + 1) * 100);
+  assert.ok(run.lines.some((l) => l.startsWith('info Catching up after a long break')));
+  // The next poll is a usual one and counts nothing twice.
+  await run.platform.poll();
+  assert.ok(run.cloud.requests.at(-1)!.begin >= thisHour() - 37 * hour);
+  assert.equal(totalWh((await run.saved())[roomUuid]), totalWh(saved));
+  run.api.emit('shutdown');
+});
+
+test('a very long break is caught up over 30 days at most', async () => {
+  const run = await account({ [roomUuid]: { baseWh: 0, slots: {}, closedBefore: thisHour() - 400 * 24 * hour } });
+  assert.ok(run.cloud.requests.every((r) => r.begin >= thisHour() - 30 * 24 * hour - hour && r.end - r.begin <= 1000 * hour));
+  run.api.emit('shutdown');
+});
+
+test('a failed energy read does not close the slots it missed', async () => {
+  const run = await account();
+  const before = (await run.saved())[roomUuid];
+  run.cloud.energyFails = true;
+  const realNow = Date.now;
+  try {
+    Date.now = () => realNow() + 100 * hour * 1000;
+    await run.platform.poll();
+    assert.deepEqual((await run.saved())[roomUuid], before);
+    run.cloud.energyFails = false;
+    await run.platform.poll();
+    // The 100 hours missed, plus the hour or two of margin that the first read did not ask for.
+    const added = (totalWh((await run.saved())[roomUuid]) - totalWh(before)) / 100;
+    assert.ok(added >= 100 && added <= 102, `${added} hours`);
+  } finally {
+    Date.now = realNow;
+  }
+  run.api.emit('shutdown');
+});
+
+test('once a day, a new room is published and a renamed one updated; nothing is removed', async () => {
+  const run = await account();
+  run.cloud.rooms = [{ id: 'r1', name: 'Living room' }, { id: 'r2', name: 'Office' }];
+  await run.platform.refreshHome();
+  assert.equal(run.registered.size, 1, 'not before a day has passed');
+  run.platform.homeReadAt -= 25 * hour;
+  await run.platform.refreshHome();
+  assert.deepEqual(run.infoUpdates, [{ UUID: roomUuid, displayName: 'Living room' }]);
+  const added = 'uuid:homebridge-intuis-energy:h1:room:r2';
+  assert.ok(run.registered.has(added));
+  await run.platform.poll();
+  assert.ok(run.updates.some(([uuid]) => uuid === added));
+
+  // An incomplete answer or a failure leaves every accessory in place.
+  run.cloud.rooms = [];
+  run.platform.homeReadAt -= 25 * hour;
+  await run.platform.refreshHome();
+  run.cloud.homesFail = true;
+  run.platform.homeReadAt -= 25 * hour;
+  await run.platform.refreshHome();
+  assert.deepEqual(run.removed, []);
+  assert.ok(run.lines.some((l) => l.startsWith('warn Reading the rooms and devices again failed')));
+  run.api.emit('shutdown');
+});
+
+const office = { UUID: 'uuid:homebridge-intuis-energy:h1:room:r2', displayName: 'Office', context: { kind: 'room', id: 'r2', homeId: 'h1' } };
+const officeState = { [office.UUID]: { baseWh: 7000, slots: {} } };
+
+test('a device missing at startup keeps its accessory and counter, and is removed only if still missing a day later', async () => {
+  const run = await account(officeState, { cached: [office] });
+  assert.deepEqual(run.removed, []);
+  assert.ok(run.lines.some((l) => l.startsWith('warn Missing from the Intuis account: Office.')));
+  assert.equal((await run.saved())[office.UUID].baseWh, 7000);
+  run.platform.homeReadAt -= 25 * hour;
+  await run.platform.refreshHome();
+  assert.deepEqual(run.removed, [office.UUID]);
+  run.api.emit('shutdown');
+});
+
+test('a device that comes back keeps its counter', async () => {
+  const run = await account(officeState, { cached: [office] });
+  run.cloud.rooms = [{ id: 'r1', name: 'Salon' }, { id: 'r2', name: 'Office' }];
+  run.platform.homeReadAt -= 25 * hour;
+  await run.platform.refreshHome();
+  await run.platform.poll();
+  assert.deepEqual(run.removed, []);
+  assert.ok(run.registered.has(office.UUID));
+  assert.ok(totalWh((await run.saved())[office.UUID]) > 7000);
+  run.api.emit('shutdown');
+});
+
+test('a room excluded in the settings is removed at once', async () => {
+  const rooms = [{ id: 'r1', name: 'Salon' }, { id: 'r2', name: 'Office' }];
+  const run = await account(officeState, { cached: [office], rooms, config: { excludeRooms: ['office'] } });
+  assert.deepEqual(run.removed, [office.UUID]);
+  run.api.emit('shutdown');
+});
+
+test('the accessory ids never change: Apple Home ties rooms and automations to them', async () => {
+  const run = await account();
+  assert.deepEqual([...run.registered.keys()], ['uuid:homebridge-intuis-energy:h1:room:r1']);
+  run.api.emit('shutdown');
+});
+
+test('an outage of the meter status gives one warning, not one every 5 minutes', async () => {
+  const run = await launchWithHome([statusMode('hc'), statusMode('hc'), statusFails]);
+  const warnings = () => run.lines.filter((l) => l.startsWith('warn Meter status read failed')).length;
+  await run.pollOffPeak();
+  await run.pollOffPeak();
+  await run.pollOffPeak();
+  assert.equal(warnings(), 1);
+  run.api.emit('shutdown');
+});
+
 test('the version shown on accessories matches package.json', async () => {
   const { readFile } = await import('node:fs/promises');
   const { PLUGIN_VERSION } = await import('../settings.js');

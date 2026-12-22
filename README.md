@@ -73,6 +73,8 @@ The plugin is **read-only**. It asks Intuis for a read-only token, never sends a
 - The energy counter never goes back, even after a restart or a late correction of Intuis data.
 - Each poll reads the last hours again, so data that arrives late is still counted, once.
 - Each new period is sent with its start and end time, so Apple Home files it at the right time.
+- After a long stop or outage, the missed energy is read again, up to 30 days back.
+- New and renamed rooms and water heaters are picked up once a day, without a restart.
 - Automatic token renewal, retries with backoff on HTTP 429 and 5xx, fallback to the second Intuis cluster.
 
 **Security**
@@ -211,9 +213,11 @@ Full example:
 
 - **Late data:** Intuis publishes measures with a delay, from tens of minutes to several hours, sometimes a day. Each poll reads the last `lookbackHours` again; a slot is counted at its highest value, once.
 - **Tariffs:** Intuis files measures under a type that depends on your contract (`sum_energy_elec`, `$0`, `$1`, `$2`). The plugin reads them all and takes the right total, never a double count.
-- **Restarts:** counters are saved in `intuis-energy.json` in the Homebridge storage folder, so a restart neither loses nor double counts energy.
+- **Restarts and breaks:** counters are saved in `intuis-energy.json` in the Homebridge storage folder, so a restart neither loses nor double counts energy. After a break longer than `lookbackHours`, each device is read again from its last successful read, up to 30 days back. The total is right; Apple Home may show the energy of the break at the time it was caught up.
+- **New and renamed devices:** the account is read again once a day. A new room or water heater is published and a new name is sent to Apple Home, which may keep a name you changed there. A new meter manager needs a restart for its off-peak sensor.
+- **Updates and rooms:** a plugin update keeps every accessory, so the rooms and automations you set in Apple Home stay. If a device is missing from the Intuis answer at startup, its accessory is kept and removed only if it is still missing a day later. You would have to set rooms again only after removing the bridge from Apple Home, resetting its Matter pairing, or excluding a room and adding it back.
 - **Power:** average over the latest finished slot. It is not shown when the latest data is older than 24 hours.
-- **Off-peak sensor:** read from the meter manager's live status (`homestatus`) at each poll, so it follows the switch with up to `pollInterval` minutes of delay. Only published when the meter manager reports a peak / off-peak period (`hp` / `hc`). Its battery level is not used (the meter manager is usually USB powered).
+- **Off-peak sensor:** read from the meter manager's live status (`homestatus`) every 5 minutes, whatever `pollInterval` is, so it follows the switch with up to about 5 minutes of delay. Only published when the meter manager reports a peak / off-peak period (`hp` / `hc`). Its battery level is not used (the meter manager is usually USB powered).
 - **Rooms:** one sensor per room with a radiator (`NMH`) or relay (`NMR`), one per water heater (`NMW`), and one Matter **electrical meter** for the meter manager (`NMT`), which measures the whole home. A room that Intuis says has no measuring device is logged and no longer queried.
 
 ## Troubleshooting
@@ -255,8 +259,8 @@ Full example:
 - The read-only `read_muller` token, the water heater and the meter manager measures have been checked on one real account; other contracts or module types may behave differently.
 - Some pilot-wire rooms report no consumption.
 - Power (W) is an average over a slot, not an instantaneous reading.
-- The off-peak sensor follows the cloud status, so it changes up to `pollInterval` minutes after the real switch.
-- The first poll only covers the last `lookbackHours`: older history is not imported into Apple Home.
+- The off-peak sensor follows the cloud status, so it changes up to about 5 minutes after the cloud reports the switch.
+- The first poll after installation only covers the last `lookbackHours`: older history is not imported into Apple Home.
 
 ## Security
 

@@ -49,7 +49,7 @@ try {
 
     try {
       for (const [id, status] of await client.getMeterStatus(home.id)) {
-        console.log(`  Meter manager ${id}: tariff period ${status.mode ?? 'unknown'}, subscription ${status.subscription ?? 'unknown'}`);
+        console.log(`  Meter manager ${id}: tariff period ${status.mode ?? 'unknown'}, subscription ${status.subscription ?? 'unknown'}, index peak ${status.indexPeak ?? 'none'} / off-peak ${status.indexOffPeak ?? 'none'}`);
       }
     } catch (error) {
       console.log(`  Meter status failed: ${(error as Error).message}`);
