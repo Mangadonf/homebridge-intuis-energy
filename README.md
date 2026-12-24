@@ -105,7 +105,7 @@ The plugin is **read-only**. It asks Intuis for a read-only token, never sends a
 
 | | |
 |---|---|
-| Intuis | An **Intuis Connect** (or Muller Intuitiv) account, with connected radiators or a water heater |
+| Intuis | An **Intuis Connect** (or Muller Intuitiv) account, with connected radiators, a water heater or a meter manager |
 | Homebridge | **2.5 or later**, with **Matter enabled** on the bridge that runs the plugin |
 | Node.js | 20, 22, 24 or 26 |
 | Apple | iOS / iPadOS / macOS **27** or later, and a home hub (HomePod or Apple TV) |
@@ -157,6 +157,7 @@ Home "Maison" (homeId 5f…), read-only Intuis connection.
 Device: Living room (Radiators (2))
 Device: Utility room (Water heater)
 Device: Home meter (Meter manager)
+Device: Off-peak hours (now peak)
 Reading energy every 15 min (scale 1hour, 3 device(s)).
 ```
 
@@ -174,16 +175,16 @@ Reading energy every 15 min (scale 1hour, 3 device(s)).
 | `username` | string | **required** | Intuis Connect email. |
 | `password` | string | **required** | Intuis Connect password. |
 | `homeId` | string | first home | Only if the account has several homes. |
-| `pollInterval` | integer | `15` | Minutes between two polls (5 to 1440). |
+| `pollInterval` | integer | `15` | Minutes between two energy reads (5 to 1440). The off-peak sensor has its own 5-minute read. |
 | `scale` | string | `1hour` | Resolution asked from Intuis: `1hour`, `30min` or `5min`. |
-| `lookbackHours` | integer | `36` | Window read again at each poll to catch late data (2 to 72). |
+| `lookbackHours` | integer | `36` | Window read again at each poll to catch late data (2 to 72). A longer break is caught up on its own, up to 30 days back. |
 | `exposePower` | boolean | `true` | Publish an average power (W). |
 | `exposeMeter` | boolean | `true` | Publish the meter manager (`NMT`) as the whole-home meter. |
 | `exposeOffPeak` | boolean | `true` | Publish the "Off-peak hours" contact sensor (closed in off-peak hours). Needs a meter manager on a peak / off-peak contract. |
 | `excludeRooms` | string[] | | Rooms to ignore (name or ID). |
 | `namePrefix` | string | | Prefix of the names in Apple Home, for example `Energy `. |
 | `clientId` / `clientSecret` | string | Intuis Connect app | Advanced: leave empty. |
-| `debug` | boolean | `false` | Log the details of each poll. |
+| `debug` | boolean | `false` | Log the details of each poll, and the meter manager's peak / off-peak indexes when they change. |
 
 Full example:
 
@@ -231,7 +232,11 @@ Full example:
 | `Startup failed: …. Retrying in N min.` | No network or Intuis cloud down when Homebridge started. The plugin retries on its own after 1, 5, 15, then every 30 minutes. |
 | `Home … not found` | `homeId` does not exist. Use one of the IDs listed in the same message. |
 | `…: Intuis has no measuring device in this room` | Usually a pilot-wire room without consumption data. Add it to `excludeRooms`. |
-| `Meter status read failed: …` | Intuis cloud unreachable. The off-peak sensor keeps its last state (also when this happens at startup) and the next poll retries. |
+| `Meter status read failed…` | Intuis cloud unreachable. The off-peak sensor keeps its last state (also when this happens at startup) and is read again 5 minutes later. An outage is logged once, not at every read. |
+| `Meter manager: no peak/off-peak period reported…` | Your contract has no peak / off-peak hours, or the meter manager does not report them. There is no off-peak sensor in that case. |
+| `Missing from the Intuis account: …` | A device published before was not in the Intuis answer at startup. It is kept in Apple Home, and removed only if it is still missing a day later. Nothing to do if you removed it yourself; otherwise check it in the Intuis app. |
+| `Reading the rooms and devices again failed…` | The daily check for new and renamed devices failed. It is tried again 24 hours later; restart the plugin to do it now. |
+| `Catching up after a long break…` | Not an error: the energy missed during a long stop or outage is being counted. |
 | `Energy read failed: …` | Intuis cloud unreachable or rate limiting. The next poll retries automatically. |
 
 **A sensor stays at 0 kWh.** Check with the probe (Step 1) that Intuis returns data for that room. Pilot-wire rooms may return nothing.

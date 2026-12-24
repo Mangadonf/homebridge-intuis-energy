@@ -13,7 +13,7 @@
       "username": { "title": "Intuis Connect email", "type": "string", "format": "email" },
       "password": { "title": "Intuis Connect password", "type": "string", "x-schema-form": { "type": "password" }, "description": "Only used to get a read-only token from Intuis. Never logged." },
       "homeId": { "title": "Home ID", "type": "string", "description": "Only if the account has several homes. The IDs are listed in the log at startup." },
-      "pollInterval": { "title": "Polling interval (minutes)", "type": "integer", "default": 15, "minimum": 5, "maximum": 1440 },
+      "pollInterval": { "title": "Polling interval (minutes)", "type": "integer", "default": 15, "minimum": 5, "maximum": 1440, "description": "Time between two energy reads. The off-peak hours sensor is read every 5 minutes, whatever this value." },
       "scale": {
         "title": "Measure resolution",
         "type": "string",
@@ -24,7 +24,7 @@
           { "title": "5 minutes", "enum": ["5min"] }
         ]
       },
-      "lookbackHours": { "title": "Catch-up window (hours)", "type": "integer", "default": 36, "minimum": 2, "maximum": 72, "description": "Intuis data arrives late. Each poll reads this window again to pick up late data." },
+      "lookbackHours": { "title": "Catch-up window (hours)", "type": "integer", "default": 36, "minimum": 2, "maximum": 72, "description": "Intuis data arrives late. Each poll reads this window again to pick up late data. A longer break is caught up on its own, up to 30 days back." },
       "exposePower": { "title": "Publish an average power (W)", "type": "boolean", "default": true, "description": "Average power over the latest measured slot. Not an instantaneous reading." },
       "exposeMeter": { "title": "Publish the meter manager as the whole-home meter", "type": "boolean", "default": true, "description": "The Intuis meter manager (Manager compteur, at the electricity meter) appears in Home > Energy as the consumption of the whole home." },
       "exposeOffPeak": { "title": "Publish an \"Off-peak hours\" sensor", "type": "boolean", "default": true, "description": "Contact sensor from the meter manager: closed during off-peak hours (HC), open during peak hours (HP). For Apple Home automations. Read-only." },

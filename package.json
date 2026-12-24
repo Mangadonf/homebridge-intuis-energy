@@ -1,7 +1,7 @@
 {
   "name": "homebridge-intuis-energy",
   "displayName": "Homebridge Intuis Energy",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Read-only energy monitoring for Intuis (Muller Intuitiv with Netatmo) heaters and water heaters, exposed to Apple Home over Matter (iOS 27+). Does not touch the native HomeKit integration.",
   "license": "MIT",
   "author": "Antonio Freitas (https://github.com/Mangadonf)",

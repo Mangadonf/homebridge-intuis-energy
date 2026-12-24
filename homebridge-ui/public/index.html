@@ -101,7 +101,8 @@
     <ul>
       <li><strong>One electrical sensor per heated room</strong> (Intuis measures per room, not per radiator) and <strong>one per water heater</strong>, with the energy used (kWh) and an average power (W).</li>
       <li><strong>Home meter:</strong> the Intuis meter manager (<em>Manager compteur</em>) appears as the consumption of the whole home.</li>
-      <li><strong>Off-peak hours:</strong> a contact sensor, closed during off-peak hours (HC) and open during peak hours (HP), for automations such as "when off-peak hours start". It controls nothing.</li>
+      <li><strong>Off-peak hours:</strong> a contact sensor, closed during off-peak hours (HC) and open during peak hours (HP), for automations such as "when off-peak hours start". It is read every 5 minutes and controls nothing.</li>
+      <li><strong>New or renamed devices</strong> are picked up once a day, without a restart. Plugin updates keep your accessories, with their rooms and automations.</li>
       <li><strong>No room tile:</strong> Apple Home shows no tile for a bridged electrical sensor. Look in the Energy section: this is how Apple handles them, not a plugin issue.</li>
     </ul>
   </section>
@@ -111,7 +112,7 @@
     <table class="iea-table">
       <tbody>
         <tr><th>Home ID</th><td>Only if the account has several homes. The IDs are listed in the log at startup.</td></tr>
-        <tr><th>Polling</th><td>Interval (5 to 1440 minutes, default 15), measure resolution (1 hour recommended) and catch-up window: each poll reads the last hours again, so late data is still counted, once. After a longer break, the missed energy is read again, up to 30 days back.</td></tr>
+        <tr><th>Polling</th><td>Interval between two energy reads (5 to 1440 minutes, default 15), measure resolution (1 hour recommended) and catch-up window: each poll reads the last hours again, so late data is still counted, once. After a longer break, the missed energy is read again, up to 30 days back.</td></tr>
         <tr><th>Average power</th><td>Average over the latest measured slot, not an instantaneous reading. For the home meter, over the last 4 hours.</td></tr>
         <tr><th>Devices</th><td>Turn the home meter and the off-peak hours sensor on or off, add a name prefix, or ignore rooms (for example a pilot-wire room with no consumption data).</td></tr>
         <tr><th>Advanced</th><td>Leave the client ID and secret empty. Debug logging details each poll.</td></tr>
@@ -132,6 +133,8 @@
         <tr><td><code>Home … not found</code></td><td>The Home ID does not exist. Use one of the IDs listed in the same message.</td></tr>
         <tr><td><code>Intuis has no measuring device in this room</code></td><td>Usually a pilot-wire room without consumption data. Add it to the rooms to ignore.</td></tr>
         <tr><td><code>Energy read failed</code></td><td>Intuis cloud unreachable or rate limiting. The next poll retries automatically.</td></tr>
+        <tr><td><code>Meter status read failed</code></td><td>Intuis cloud unreachable. The off-peak sensor keeps its last state and is read again 5 minutes later.</td></tr>
+        <tr><td><code>Missing from the Intuis account</code></td><td>A device was not in the Intuis answer at startup. It is kept in Apple Home, and removed only if it is still missing a day later.</td></tr>
       </tbody>
     </table>
     <details>
@@ -140,7 +143,7 @@
     </details>
     <details>
       <summary>The figures differ from my electricity meter</summary>
-      <p>They come from the Intuis cloud, which measures the heaters and water heaters, with a delay. Use your supplier's bill as the reference.</p>
+      <p>They come from the Intuis cloud, with a delay, and the home meter only counts whole kWh. Use your supplier's bill as the reference.</p>
     </details>
     <details>
       <summary>Reporting a bug</summary>
