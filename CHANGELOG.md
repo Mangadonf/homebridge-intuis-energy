@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.1 (2026-12-24)
+
+Documentation only: the plugin works exactly as in 0.3.0.
+
+- README, **Support** tab and settings descriptions brought in line with 0.3.0: the off-peak sensor's own 5-minute read, the catch-up after a long break, and new or renamed devices picked up once a day.
+- Troubleshooting: the log messages added in 0.3.0 are explained (`Missing from the Intuis account`, `Catching up after a long break`, `Reading the rooms and devices again failed`).
+
 ## 0.3.0 (2026-12-22)
 
 - **No energy lost after a long break.** The plugin only read the last `lookbackHours` (36 by default), so the consumption of a longer stop of Homebridge, or of a longer cloud outage, was never counted. It now starts again from the last successful read of each device, up to 30 days back. This works for breaks that start after the update to 0.3.0.

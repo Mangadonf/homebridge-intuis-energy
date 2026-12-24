@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Quick check of an Intuis account, without Homebridge:
- *   INTUIS_USERNAME=... INTUIS_PASSWORD=... npx intuis-energy-probe [scale]
+ *   INTUIS_USERNAME=... INTUIS_PASSWORD=... npm run probe -- [scale]
  * Lists the homes, rooms and modules, then the energy of the last 24 hours.
  * Prints no token or password; ids are shown so they can be used in the config.
  */
@@ -13,7 +13,7 @@ const password = process.env.INTUIS_PASSWORD;
 const scale = process.argv[2] && Object.hasOwn(SCALE_SECONDS, process.argv[2]) ? process.argv[2] : '1hour';
 
 if (!username || !password) {
-  console.error('Usage: INTUIS_USERNAME=email INTUIS_PASSWORD=password intuis-energy-probe [5min|30min|1hour]');
+  console.error('Usage: INTUIS_USERNAME=email INTUIS_PASSWORD=password npm run probe -- [5min|30min|1hour]');
   process.exit(1);
 }
 
