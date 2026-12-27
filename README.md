@@ -99,7 +99,7 @@ The plugin is **read-only**. It asks Intuis for a read-only token, never sends a
 
 - Intuis measures consumption **per room**, not per radiator, and per water heater module.
 - The plugin polls the cloud every 15 minutes by default and turns the measures into a cumulative counter.
-- Apple Home reads that counter over Matter and draws its Energy charts from it.
+- Apple Home reads that counter and the power over Matter. What it shows of them depends on your region (see [Using it in Apple Home](#using-it-in-apple-home)).
 
 ## Requirements
 
@@ -205,7 +205,8 @@ Full example:
 
 ## Using it in Apple Home
 
-- **Energy section:** each room and the water heater appear with their consumption, by hour, day, week and month.
+- **Energy section:** open the Home app and tap **Energy**. **All Home** shows the power of the whole home. Tap it to see the whole-home meter, each room and each water heater, with their power (W).
+- **Usage charts depend on Apple, not on this plugin.** Apple Home can also show a **Usages** section, with consumption charts in kWh. It did not appear in France when checked in December 2026, although the plugin sends the energy counters.
 - **Off-peak hours:** the "Off-peak hours" contact sensor can trigger automations ("when Off-peak hours closes", "when it opens"). It is a sensor only: it controls nothing.
 - **No room tile:** Apple Home shows no tile for an electrical sensor behind a bridge. This is how Apple handles bridged electrical sensors, not a plugin issue.
 - **Native accessories unchanged:** keep controlling your heaters from their native Intuis accessories.
@@ -262,6 +263,7 @@ Full example:
 - **Unofficial API.** Intuis has no public API: the plugin uses the one of the mobile app, like the Home Assistant and Jeedom integrations. Intuis can change it without notice.
 - **App client ID and secret.** To sign in, the plugin uses the OAuth client ID and secret of the Intuis Connect mobile app, like the other community integrations (Intuis offers no developer registration). If Intuis ever changes them, sign-in stops working for every user of the plugin until it is updated. The log then says so clearly (`Intuis refused the app client ID and secret`), and the new values can be set in the advanced settings (`clientId` / `clientSecret`) in the meantime.
 - The read-only `read_muller` token, the water heater and the meter manager measures have been checked on one real account; other contracts or module types may behave differently.
+- Apple Home may not show the **Usages** charts (kWh history) in your region. They did not appear in France when checked in December 2026.
 - Some pilot-wire rooms report no consumption.
 - Power (W) is an average over a slot, not an instantaneous reading.
 - The off-peak sensor follows the cloud status, so it changes up to about 5 minutes after the cloud reports the switch.
