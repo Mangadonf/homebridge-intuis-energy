@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.2 (2026-12-27)
+
+Documentation only: the plugin works exactly as in 0.3.1.
+
+- README: corrected what Apple Home shows in its Energy section. The power (W) of the whole home, the meter, each room and each water heater is shown; the **Usages** section (consumption charts in kWh) depends on Apple and did not appear in France when checked in December 2026.
+- **Support** tab: the same note about the **Usages** charts.
+
 ## 0.3.1 (2026-12-24)
 
 Documentation only: the plugin works exactly as in 0.3.0.
