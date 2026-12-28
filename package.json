@@ -55,7 +55,7 @@
   "devDependencies": {
     "@types/node": "22.20.8",
     "fast-check": "4.11.0",
-    "homebridge": "2.5.1",
+    "homebridge": "2.6.0",
     "typescript": "7.1.2"
   }
 }
