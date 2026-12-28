@@ -21,3 +21,7 @@ updates:
       # types from a newer Node.js would let code use APIs that older supported versions lack.
       - dependency-name: '@types/node'
         update-types: ['version-update:semver-major']
+      # fast-check 5 needs Node.js 22.12 or newer (it uses the global Iterator), and the tests also run
+      # on Node.js 20. Remove this rule when the plugin drops Node.js 20.
+      - dependency-name: 'fast-check'
+        update-types: ['version-update:semver-major']
