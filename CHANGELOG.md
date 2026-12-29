@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.3.3 (2026-12-29)
+
+This release fixes the points found by Homebridge's code review of 0.3.2.
+
+- **The off-peak sensor is no longer removed when the meter manager is missing from the Intuis answer at startup**, for example when the gateway is offline after a power cut. It keeps its room, its automations and its last state, and the period is read again at the next poll. It is removed only if the meter manager clearly reports that it has no peak / off-peak period.
+- In the same way, a water heater or home meter whose gateway is missing from the answer at startup is no longer removed at once.
+- **A water heater in an ignored room is now ignored too.** It was still published. If you want to keep it, take its room off **Rooms to ignore**.
+- **An empty list of homes at startup is tried again**, instead of leaving the plugin idle until a restart.
+- **An outage of the energy reads now shows in the log.** `Energy read failed` was documented, but a failed read was only visible with debug logging on. It now gives one warning per outage, with the reason (cloud unreachable, sign-in refused…). No energy is lost: the missed hours are read again, up to 30 days back.
+- New "Certified by Homebridge" badge in the README. It replaces the "Verified by Homebridge" one and always shows the result of Homebridge's checks for the newest version.
+- README and **Support** tab brought in line with each other and with the plugin: same troubleshooting messages in both, 4-hour average power of the whole-home meter, `homestatus` in the diagram.
+
 ## 0.3.2 (2026-12-27)
 
 Documentation only: the plugin works exactly as in 0.3.1.

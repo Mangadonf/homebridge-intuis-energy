@@ -46,6 +46,8 @@ interface Device {
 interface EnergyRead {
   samples: Map<string, EnergySample[]>;
   failed: Set<string>;
+  /** Why a target could not be read (the last reason). */
+  error?: unknown;
 }
 
 /** Hours the meter's average power covers: whole-kWh steps make a 1 h average jump by 1 kW. */
@@ -83,6 +85,8 @@ export class IntuisEnergyPlatform implements DynamicPlatformPlugin {
   private startAttempts = 0;
   private stopped = false;
   private polling = false;
+  /** True while energy reads fail: an outage is worth one warning, not one per poll. */
+  private energyFailing = false;
   private readonly statePath: string;
   private readonly scale: string;
   private readonly step: number;
@@ -184,8 +188,8 @@ export class IntuisEnergyPlatform implements DynamicPlatformPlugin {
     await this.client.login();
     const homes = await this.client.getHomes();
     if (homes.length === 0) {
-      this.log.error('No home found on this Intuis account.');
-      return;
+      // An incomplete cloud answer looks the same as an empty account: try again later.
+      throw new Error('No home found on this Intuis account');
     }
     const home = this.config.homeId ? homes.find((h) => h.id === this.config.homeId) : homes[0];
     if (!home) {
@@ -223,10 +227,12 @@ export class IntuisEnergyPlatform implements DynamicPlatformPlugin {
     const gateway = home.modules.find((m) => m.type === 'NMG')?.id;
     const prefix = this.config.namePrefix ?? '';
     const result: Array<Target> = [];
+    const excludedModules = new Set<string>();
 
     for (const room of home.rooms) {
       if (this.isExcluded(room)) {
         this.debug(`Room excluded: ${room.name}`);
+        room.moduleIds.forEach((id) => excludedModules.add(id));
         continue;
       }
       const modules = room.moduleIds.map((id) => modulesById.get(id)).filter((m) => m !== undefined);
@@ -259,7 +265,7 @@ export class IntuisEnergyPlatform implements DynamicPlatformPlugin {
 
     // A water heater whose module is not listed in any room.
     for (const heater of home.modules.filter((m) => WATER_HEATER_TYPES.has(m.type))) {
-      if (!result.some((r) => r.target.id === heater.id) && (heater.bridge ?? gateway)) {
+      if (!excludedModules.has(heater.id) && !result.some((r) => r.target.id === heater.id) && (heater.bridge ?? gateway)) {
         result.push({ target: { kind: 'module', id: heater.id, bridge: (heater.bridge ?? gateway)! }, name: `${prefix}${heater.name || 'Water heater'}`, model: 'Water heater' });
       }
     }
@@ -284,11 +290,17 @@ export class IntuisEnergyPlatform implements DynamicPlatformPlugin {
     try {
       const status = (await this.client!.getMeterStatus(home.id)).get(meter.id);
       const offPeak = isOffPeak(status?.mode);
-      if (offPeak === undefined) {
-        this.log.info(`Meter manager: no peak/off-peak period reported (subscription ${status?.subscription ?? 'unknown'}), no off-peak sensor.`);
-        return undefined;
+      if (offPeak !== undefined) {
+        return { meterId: meter.id, offPeak };
       }
-      return { meterId: meter.id, offPeak };
+      // A meter left out of the answer, or listed without its tariff (gateway offline, after a power cut), says nothing
+      // about the contract: a sensor already in Apple Home is kept, and the period is read again at the next poll.
+      if (!hasNoPeriod(status) && (status === undefined || this.cached.has(this.offPeakUuid(home, meter.id)))) {
+        this.log.warn('The meter manager did not report its tariff period, the off-peak sensor keeps its last state until the next read.');
+        return { meterId: meter.id };
+      }
+      this.log.info(`Meter manager: no peak/off-peak period reported (subscription ${status?.subscription ?? 'unknown'}), no off-peak sensor.`);
+      return undefined;
     } catch (error) {
       // Keep the sensor (and the user's automations on it): its state is read again at the next poll.
       this.log.warn('Meter status read failed, the off-peak sensor keeps its last state until the next read:', errorMessage(error));
@@ -363,6 +375,10 @@ export class IntuisEnergyPlatform implements DynamicPlatformPlugin {
     return this.api.matter!.uuid.generate(`${PLUGIN_NAME}:${home.id}:${target.kind}:${target.id}`);
   }
 
+  private offPeakUuid(home: IntuisHome, meterId: string): string {
+    return this.api.matter!.uuid.generate(`${PLUGIN_NAME}:${home.id}:offpeak:${meterId}`);
+  }
+
   private async removeAccessories(accessories: MatterAccessory[]): Promise<void> {
     this.log.info(`Removing ${accessories.length} device(s) no longer on the account: ${accessories.map((a) => a.displayName).join(', ')}`);
     await this.api.matter!.unregisterPlatformAccessories(PLUGIN_NAME, PLATFORM_NAME, accessories);
@@ -374,8 +390,17 @@ export class IntuisEnergyPlatform implements DynamicPlatformPlugin {
     if (!context?.id || (this.config.homeId && context.homeId !== home.id)) {
       return true;
     }
+    if (home.rooms.some((r) => r.id === context.id && this.isExcluded(r))) {
+      return true;
+    }
+    const module = home.modules.find((m) => m.id === context.id);
+    if (!module) {
+      return false;
+    }
     // Still on the account, so it was left out on purpose: excluded, turned off, or no peak/off-peak period.
-    return home.rooms.some((r) => r.id === context.id && this.isExcluded(r)) || home.modules.some((m) => m.id === context.id);
+    // Except a device that cannot be measured because its gateway is missing from the answer.
+    const hasGateway = module.bridge !== undefined || home.modules.some((m) => m.type === 'NMG');
+    return hasGateway || accessory.UUID === this.offPeakUuid(home, module.id);
   }
 
   private isExcluded(room: { id: string; name: string }): boolean {
@@ -433,7 +458,7 @@ export class IntuisEnergyPlatform implements DynamicPlatformPlugin {
     }
 
     if (offPeak) {
-      const uuid = matter.uuid.generate(`${PLUGIN_NAME}:${home.id}:offpeak:${offPeak.meterId}`);
+      const uuid = this.offPeakUuid(home, offPeak.meterId);
       const name = `${this.config.namePrefix ?? ''}Off-peak hours`.slice(0, MATTER_LABEL_MAX).trimEnd();
       // Unknown period (status read failed): start from the state Home last saw, read again at the next poll.
       const state = offPeak.offPeak ?? cachedBoolean(this.cached.get(uuid)) ?? false;
@@ -477,6 +502,7 @@ export class IntuisEnergyPlatform implements DynamicPlatformPlugin {
   private async readEnergy(targets: MeasureTarget[], begin: number, end: number): Promise<EnergyRead> {
     const samples = new Map<string, EnergySample[]>();
     const failed = new Set<string>();
+    let error: unknown;
     const span = MAX_SLOTS_PER_CALL * this.step;
     for (let from = begin; from < end && !this.stopped; from += span) {
       const wanted = targets.filter((t) => !failed.has(t.id));
@@ -485,6 +511,7 @@ export class IntuisEnergyPlatform implements DynamicPlatformPlugin {
       }
       const part = await this.fetchSamples(wanted, from, Math.min(from + span, end));
       part.failed.forEach((id) => failed.add(id));
+      error = part.error ?? error;
       for (const [id, found] of part.samples) {
         samples.set(id, [...(samples.get(id) ?? []), ...found]);
       }
@@ -492,7 +519,7 @@ export class IntuisEnergyPlatform implements DynamicPlatformPlugin {
     if (this.stopped) {
       targets.forEach((t) => failed.add(t.id));
     }
-    return { samples, failed };
+    return { samples, failed, error };
   }
 
   private async fetchSamples(targets: MeasureTarget[], begin: number, end: number): Promise<EnergyRead> {
@@ -500,11 +527,13 @@ export class IntuisEnergyPlatform implements DynamicPlatformPlugin {
     const homeId = this.home!.id;
     let result = new Map<string, EnergySample[]>();
     const failed = new Set<string>();
+    let reason: unknown;
     try {
       result = await client.getHomeEnergy(homeId, targets, this.scale, begin, end);
     } catch (error) {
       this.debug('gethomemeasure failed, falling back to one room per call:', errorMessage(error));
       targets.filter((t) => t.kind === 'module').forEach((t) => failed.add(t.id));
+      reason = error;
     }
     // Fallback, one room per call. A water heater only answers at module level (above).
     for (const target of targets) {
@@ -524,10 +553,11 @@ export class IntuisEnergyPlatform implements DynamicPlatformPlugin {
         } else {
           this.debug(`getroommeasure ${target.id} :`, errorMessage(error));
           failed.add(target.id);
+          reason = error;
         }
       }
     }
-    return { samples: result, failed };
+    return { samples: result, failed, error: failed.size > 0 ? reason : undefined };
   }
 
   private async poll(): Promise<void> {
@@ -545,6 +575,7 @@ export class IntuisEnergyPlatform implements DynamicPlatformPlugin {
       const late = devices.filter(isLate);
       const samples = new Map<string, EnergySample[]>();
       const failed = new Set<string>();
+      let reason: unknown;
       const read = async (group: Device[], begin: number) => {
         if (group.length === 0) {
           return;
@@ -552,6 +583,7 @@ export class IntuisEnergyPlatform implements DynamicPlatformPlugin {
         const part = await this.readEnergy(group.map((d) => d.target), align(begin), now);
         part.samples.forEach((found, id) => samples.set(id, found));
         part.failed.forEach((id) => failed.add(id));
+        reason = part.error ?? reason;
       };
       await read(devices.filter((d) => !isLate(d)), now - this.lookbackSeconds);
       const catchUpFrom = Math.max(Math.min(...late.map((d) => d.tracker.openFrom(now))), now - CATCH_UP_MAX_SECONDS);
@@ -559,6 +591,10 @@ export class IntuisEnergyPlatform implements DynamicPlatformPlugin {
       if (this.stopped) {
         return;
       }
+      if (failed.size > 0 && !this.energyFailing) {
+        this.log.warn(`Energy read failed for ${failed.size} of ${devices.length} device(s), next try at the next poll:`, errorMessage(reason));
+      }
+      this.energyFailing = failed.size > 0;
       // Only a break longer than the usual window is worth a line: a shorter one never lost anything.
       if (late.some((d) => missed(d) > this.lookbackSeconds && !failed.has(d.target.id))) {
         this.log.info(`Catching up after a long break: energy read again from ${new Date(catchUpFrom * 1000).toISOString()}.`);
@@ -620,8 +656,8 @@ export class IntuisEnergyPlatform implements DynamicPlatformPlugin {
       sensor.failing = false;
       this.logMeterIndex(sensor, status);
       const offPeak = isOffPeak(status?.mode);
-      if (offPeak === undefined && sensor.last === undefined && status !== undefined) {
-        // Kept at startup because the read failed, but the meter reports no peak/off-peak period: the sensor has no use.
+      if (sensor.last === undefined && status !== undefined && hasNoPeriod(status)) {
+        // Kept at startup because the period was unknown, but the meter reports no peak/off-peak period: the sensor has no use.
         this.offPeak = undefined;
         clearInterval(this.offPeakTimer);
         this.log.info(`Meter manager: no peak/off-peak period reported (subscription ${status.subscription ?? 'unknown'}), removing the off-peak sensor.`);
@@ -716,6 +752,17 @@ const unixNow = () => Math.floor(Date.now() / 1000);
 const toMilli = (value: number) => Math.round(value * 1000);
 
 const errorMessage = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
+/**
+ * True when the meter manager clearly has no peak/off-peak period: it names another period or another subscription.
+ * No status, or a status without these fields, proves nothing.
+ */
+function hasNoPeriod(status: MeterStatus | undefined): boolean {
+  if (!status || isOffPeak(status.mode) !== undefined) {
+    return false;
+  }
+  return status.mode !== undefined || (status.subscription !== undefined && status.subscription !== 'hc');
+}
 
 /** The contact state a cached off-peak sensor last had, if Homebridge restored it. */
 function cachedBoolean(accessory: MatterAccessory | undefined): boolean | undefined {

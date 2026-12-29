@@ -4,7 +4,7 @@
 
 # Homebridge Intuis Energy
 
-[![verified-by-homebridge](https://img.shields.io/badge/homebridge-verified-blueviolet?color=%23491F59&style=for-the-badge&logoColor=%23FFFFFF&logo=homebridge)](https://github.com/homebridge/homebridge/wiki/Verified-Plugins)
+[![certified-by-homebridge](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/homebridge/plugins/latest/assets/badges/homebridge-intuis-energy.json&style=for-the-badge&logo=homebridge&logoColor=white)](https://github.com/homebridge/plugins/wiki/Certified-by-Homebridge)
 [![Latest version](https://img.shields.io/npm/v/homebridge-intuis-energy/latest?style=for-the-badge&labelColor=555&color=F28130&logo=npm&logoColor=white&label=latest%20version)](https://www.npmjs.com/package/homebridge-intuis-energy)
 [![CI](https://img.shields.io/github/actions/workflow/status/Mangadonf/homebridge-intuis-energy/ci.yml?branch=main&style=for-the-badge&labelColor=555&logo=githubactions&logoColor=white&label=CI)](https://github.com/Mangadonf/homebridge-intuis-energy/actions/workflows/ci.yml)
 [![License](https://img.shields.io/github/license/Mangadonf/homebridge-intuis-energy?style=for-the-badge&labelColor=555&color=F28130&label=license)](https://github.com/Mangadonf/homebridge-intuis-energy/blob/main/LICENSE)
@@ -86,15 +86,15 @@ The plugin is **read-only**. It asks Intuis for a read-only token, never sends a
 
 ```
  Apple Home › Energy
-            ▲  Matter (ElectricalSensor)
+            ▲  Matter (ElectricalSensor, ElectricalMeter, ContactSensor)
             │
  Homebridge ── homebridge-intuis-energy
             │  HTTPS, read-only token
             ▼
- Intuis cloud (app.muller-intuitiv.net) ── homesdata, gethomemeasure, getroommeasure
+ Intuis cloud (app.muller-intuitiv.net) ── homesdata, homestatus, gethomemeasure, getroommeasure
             ▲
             │
- Intuis gateway ── radiators, water heater ── native HomeKit integration (unchanged)
+ Intuis gateway ── radiators, water heater, meter manager ── native HomeKit integration (unchanged)
 ```
 
 - Intuis measures consumption **per room**, not per radiator, and per water heater module.
@@ -181,7 +181,7 @@ Reading energy every 15 min (scale 1hour, 3 device(s)).
 | `exposePower` | boolean | `true` | Publish an average power (W). |
 | `exposeMeter` | boolean | `true` | Publish the meter manager (`NMT`) as the whole-home meter. |
 | `exposeOffPeak` | boolean | `true` | Publish the "Off-peak hours" contact sensor (closed in off-peak hours). Needs a meter manager on a peak / off-peak contract. |
-| `excludeRooms` | string[] | | Rooms to ignore (name or ID). |
+| `excludeRooms` | string[] | | Rooms to ignore (name or ID), with their water heater if they have one. |
 | `namePrefix` | string | | Prefix of the names in Apple Home, for example `Energy `. |
 | `clientId` / `clientSecret` | string | Intuis Connect app | Advanced: leave empty. |
 | `debug` | boolean | `false` | Log the details of each poll, and the meter manager's peak / off-peak indexes when they change. |
@@ -218,7 +218,7 @@ Full example:
 - **Restarts and breaks:** counters are saved in `intuis-energy.json` in the Homebridge storage folder, so a restart neither loses nor double counts energy. After a break longer than `lookbackHours`, each device is read again from its last successful read, up to 30 days back. The total is right; Apple Home may show the energy of the break at the time it was caught up.
 - **New and renamed devices:** the account is read again once a day. A new room or water heater is published and a new name is sent to Apple Home, which may keep a name you changed there. A new meter manager needs a restart for its off-peak sensor.
 - **Updates and rooms:** a plugin update keeps every accessory, so the rooms and automations you set in Apple Home stay. If a device is missing from the Intuis answer at startup, its accessory is kept and removed only if it is still missing a day later. You would have to set rooms again only after removing the bridge from Apple Home, resetting its Matter pairing, or excluding a room and adding it back.
-- **Power:** average over the latest finished slot. It is not shown when the latest data is older than 24 hours.
+- **Power:** average over the latest finished slot; for the whole-home meter, over the last 4 hours. It is not shown when the latest data is older than 24 hours.
 - **Off-peak sensor:** read from the meter manager's live status (`homestatus`) every 5 minutes, whatever `pollInterval` is, so it follows the switch with up to about 5 minutes of delay. Only published when the meter manager reports a peak / off-peak period (`hp` / `hc`). Its battery level is not used (the meter manager is usually USB powered).
 - **Rooms:** one sensor per room with a radiator (`NMH`) or relay (`NMR`), one per water heater (`NMW`), and one Matter **electrical meter** for the meter manager (`NMT`), which measures the whole home. A room that Intuis says has no measuring device is logged and no longer queried.
 
@@ -231,14 +231,16 @@ Full example:
 | `Startup failed: Authentication refused (HTTP 400/401). Retrying in 60 min…` | Wrong email or password, or the account cannot get a read-only token. Run the probe (Step 1) to check, fix the settings and restart. A refused login is retried only once an hour, so the Intuis account is never locked. |
 | `Startup failed: Intuis refused the app client ID and secret (… invalid_client)…` | Intuis changed the client ID and secret of its mobile app, which the plugin uses to sign in (see [Known limitations](#known-limitations)). Your password is not the cause. Update the plugin; until a fixed version is out, you can set the new values as **Client ID** and **Client secret** in the advanced settings. |
 | `Startup failed: …. Retrying in N min.` | No network or Intuis cloud down when Homebridge started. The plugin retries on its own after 1, 5, 15, then every 30 minutes. |
+| `Startup failed: No home found on this Intuis account…` | Intuis returned no home. The plugin tries again on its own; if it lasts, check in the Intuis app that this account has a home. |
 | `Home … not found` | `homeId` does not exist. Use one of the IDs listed in the same message. |
 | `…: Intuis has no measuring device in this room` | Usually a pilot-wire room without consumption data. Add it to `excludeRooms`. |
 | `Meter status read failed…` | Intuis cloud unreachable. The off-peak sensor keeps its last state (also when this happens at startup) and is read again 5 minutes later. An outage is logged once, not at every read. |
+| `The meter manager did not report its tariff period…` | The meter manager is missing from the Intuis answer, or listed without its tariff, for example when the gateway is offline after a power cut. The off-peak sensor stays in Apple Home with its last state and is read again 5 minutes later. |
 | `Meter manager: no peak/off-peak period reported…` | Your contract has no peak / off-peak hours, or the meter manager does not report them. There is no off-peak sensor in that case. |
 | `Missing from the Intuis account: …` | A device published before was not in the Intuis answer at startup. It is kept in Apple Home, and removed only if it is still missing a day later. Nothing to do if you removed it yourself; otherwise check it in the Intuis app. |
 | `Reading the rooms and devices again failed…` | The daily check for new and renamed devices failed. It is tried again 24 hours later; restart the plugin to do it now. |
 | `Catching up after a long break…` | Not an error: the energy missed during a long stop or outage is being counted. |
-| `Energy read failed: …` | Intuis cloud unreachable or rate limiting. The next poll retries automatically. |
+| `Energy read failed…` | Intuis cloud unreachable or rate limiting, or Intuis now refuses the sign-in (for example after a password change): the end of the message says which. The next poll retries automatically and reads the missed hours again. An outage is logged once, not at every poll. |
 
 **A sensor stays at 0 kWh.** Check with the probe (Step 1) that Intuis returns data for that room. Pilot-wire rooms may return nothing.
 
@@ -307,7 +309,7 @@ To try local changes in Homebridge, run `npm pack`, then `npm install ./homebrid
 Pull requests are welcome. Please include tests for behaviour changes.
 
 **Releasing (maintainer):**
-1. Bump `version` in `package.json` and update `CHANGELOG.md`.
+1. Bump `version` in `package.json` and `package-lock.json`, and `PLUGIN_VERSION` in `src/settings.ts` (a test checks that they match), then update `CHANGELOG.md`.
 2. Create a GitHub release with a `v<version>` tag; mark versions such as `1.0.0-beta.2` as pre-releases.
 3. Approve the run in the `npm` environment. The **Publish** workflow checks the tag, runs the tests and **stages** the package on npm under the `latest` tag, or the `beta` tag for a pre-release.
 4. After npm's automated malware scan, approve the staged version with 2FA on npmjs.com (or `npm stage approve`).
