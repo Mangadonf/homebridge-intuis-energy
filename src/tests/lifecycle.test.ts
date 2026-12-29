@@ -357,6 +357,63 @@ test('the accessory ids never change: Apple Home ties rooms and automations to t
   run.api.emit('shutdown');
 });
 
+test('a meter left out of the status answer at startup, or listed without its tariff, keeps the off-peak sensor', async () => {
+  const noMeter = () => Response.json({ body: { home: { id: 'h1', modules: [] } } });
+  const noTariff = () => Response.json({ body: { home: { id: 'h1', modules: [{ id: 't1', type: 'NMT' }] } } });
+  for (const answer of [noMeter, noTariff]) {
+    const cached = [{ UUID: offPeakUuid, context: { kind: 'module', id: 't1', homeId: 'h1' }, clusters: { booleanState: { stateValue: true } } }];
+    const run = await launchWithHome([answer, answer, statusMode('hp')], cached);
+    assert.deepEqual(run.removed, []);
+    assert.equal(run.registered.get(offPeakUuid)?.clusters?.booleanState?.stateValue, true);
+    await run.pollOffPeak();
+    assert.deepEqual(run.removed, []);
+    assert.deepEqual(run.updates.at(-1), [offPeakUuid, { stateValue: false }]);
+    run.api.emit('shutdown');
+  }
+});
+
+test('the water heater of an ignored room is ignored too', async () => {
+  const { IntuisEnergyPlatform: Platform } = await import('../platform.js');
+  const api = Object.assign(new EventEmitter(), { user: { storagePath: () => tmpdir() } });
+  const log = { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} };
+  const home = {
+    id: 'h1',
+    name: 'Home',
+    timezone: 'Europe/Paris',
+    rooms: [{ id: 'r1', name: 'Garage', moduleIds: ['w1'] }],
+    modules: [{ id: 'g1', type: 'NMG', name: 'g1' }, { id: 'w1', type: 'NMW', name: 'Tank', bridge: 'g1' }, { id: 'w2', type: 'NMW', name: 'Other', bridge: 'g1' }],
+  };
+  const platform = new Platform(log as never, { platform: 'IntuisEnergy', excludeRooms: ['Garage'] } as never, api as never);
+  const targets = (platform as unknown as { discoverTargets(h: object): Array<{ target: { id: string } }> }).discoverTargets(home);
+  assert.deepEqual(targets.map((t) => t.target.id), ['w2']);
+});
+
+test('a water heater whose gateway is missing at startup is not removed at once', async () => {
+  const { IntuisEnergyPlatform: Platform } = await import('../platform.js');
+  const api = Object.assign(new EventEmitter(), { user: { storagePath: () => tmpdir() }, matter: matterDouble().matter });
+  const log = { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} };
+  const platform = new Platform(log as never, { platform: 'IntuisEnergy' } as never, api as never);
+  const isUnwanted = (modules: object[]) =>
+    (platform as unknown as { isUnwanted(a: object, h: object): boolean }).isUnwanted({ UUID: 'u', context: { kind: 'module', id: 'w1', homeId: 'h1' } }, { id: 'h1', rooms: [], modules });
+  assert.equal(isUnwanted([{ id: 'w1', type: 'NMW' }]), false);
+  assert.equal(isUnwanted([{ id: 'w1', type: 'NMW' }, { id: 'g1', type: 'NMG' }]), true);
+});
+
+test('an empty list of homes at startup is retried', async () => {
+  globalThis.fetch = (async (url: string | URL) =>
+    String(url).endsWith('/oauth2/token') ? Response.json({ access_token: 'token', expires_in: 3600 }) : Response.json({ body: { homes: [] } })) as typeof fetch;
+  const api = Object.assign(new EventEmitter(), { isMatterEnabled: () => true, matter: matterDouble().matter, user: { storagePath: () => tmpdir() } });
+  const lines: string[] = [];
+  const record = (message: string) => lines.push(message);
+  new IntuisEnergyPlatform({ info: record, warn: record, error: record, debug: () => {} } as never, { platform: 'IntuisEnergy', username: 'u', password: 'p' } as never, api as never);
+  api.emit('didFinishLaunching');
+  for (let i = 0; i < 200 && lines.length === 0; i++) {
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+  assert.match(lines[0], /Startup failed: No home found on this Intuis account\. Retrying in 1 min/);
+  api.emit('shutdown');
+});
+
 test('an outage of the meter status gives one warning, not one every 5 minutes', async () => {
   const run = await launchWithHome([statusMode('hc'), statusMode('hc'), statusFails]);
   const warnings = () => run.lines.filter((l) => l.startsWith('warn Meter status read failed')).length;

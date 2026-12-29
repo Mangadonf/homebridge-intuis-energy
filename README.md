@@ -181,7 +181,7 @@ Reading energy every 15 min (scale 1hour, 3 device(s)).
 | `exposePower` | boolean | `true` | Publish an average power (W). |
 | `exposeMeter` | boolean | `true` | Publish the meter manager (`NMT`) as the whole-home meter. |
 | `exposeOffPeak` | boolean | `true` | Publish the "Off-peak hours" contact sensor (closed in off-peak hours). Needs a meter manager on a peak / off-peak contract. |
-| `excludeRooms` | string[] | | Rooms to ignore (name or ID). |
+| `excludeRooms` | string[] | | Rooms to ignore (name or ID), with their water heater if they have one. |
 | `namePrefix` | string | | Prefix of the names in Apple Home, for example `Energy `. |
 | `clientId` / `clientSecret` | string | Intuis Connect app | Advanced: leave empty. |
 | `debug` | boolean | `false` | Log the details of each poll, and the meter manager's peak / off-peak indexes when they change. |
@@ -231,9 +231,11 @@ Full example:
 | `Startup failed: Authentication refused (HTTP 400/401). Retrying in 60 min…` | Wrong email or password, or the account cannot get a read-only token. Run the probe (Step 1) to check, fix the settings and restart. A refused login is retried only once an hour, so the Intuis account is never locked. |
 | `Startup failed: Intuis refused the app client ID and secret (… invalid_client)…` | Intuis changed the client ID and secret of its mobile app, which the plugin uses to sign in (see [Known limitations](#known-limitations)). Your password is not the cause. Update the plugin; until a fixed version is out, you can set the new values as **Client ID** and **Client secret** in the advanced settings. |
 | `Startup failed: …. Retrying in N min.` | No network or Intuis cloud down when Homebridge started. The plugin retries on its own after 1, 5, 15, then every 30 minutes. |
+| `Startup failed: No home found on this Intuis account…` | Intuis returned no home. The plugin tries again on its own; if it lasts, check in the Intuis app that this account has a home. |
 | `Home … not found` | `homeId` does not exist. Use one of the IDs listed in the same message. |
 | `…: Intuis has no measuring device in this room` | Usually a pilot-wire room without consumption data. Add it to `excludeRooms`. |
 | `Meter status read failed…` | Intuis cloud unreachable. The off-peak sensor keeps its last state (also when this happens at startup) and is read again 5 minutes later. An outage is logged once, not at every read. |
+| `The meter manager did not report its tariff period…` | The meter manager is missing from the Intuis answer, or listed without its tariff, for example when the gateway is offline after a power cut. The off-peak sensor stays in Apple Home with its last state and is read again 5 minutes later. |
 | `Meter manager: no peak/off-peak period reported…` | Your contract has no peak / off-peak hours, or the meter manager does not report them. There is no off-peak sensor in that case. |
 | `Missing from the Intuis account: …` | A device published before was not in the Intuis answer at startup. It is kept in Apple Home, and removed only if it is still missing a day later. Nothing to do if you removed it yourself; otherwise check it in the Intuis app. |
 | `Reading the rooms and devices again failed…` | The daily check for new and renamed devices failed. It is tried again 24 hours later; restart the plugin to do it now. |
