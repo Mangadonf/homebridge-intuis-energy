@@ -46,6 +46,8 @@ interface Device {
 interface EnergyRead {
   samples: Map<string, EnergySample[]>;
   failed: Set<string>;
+  /** Why a target could not be read (the last reason). */
+  error?: unknown;
 }
 
 /** Hours the meter's average power covers: whole-kWh steps make a 1 h average jump by 1 kW. */
@@ -83,6 +85,8 @@ export class IntuisEnergyPlatform implements DynamicPlatformPlugin {
   private startAttempts = 0;
   private stopped = false;
   private polling = false;
+  /** True while energy reads fail: an outage is worth one warning, not one per poll. */
+  private energyFailing = false;
   private readonly statePath: string;
   private readonly scale: string;
   private readonly step: number;
@@ -477,6 +481,7 @@ export class IntuisEnergyPlatform implements DynamicPlatformPlugin {
   private async readEnergy(targets: MeasureTarget[], begin: number, end: number): Promise<EnergyRead> {
     const samples = new Map<string, EnergySample[]>();
     const failed = new Set<string>();
+    let error: unknown;
     const span = MAX_SLOTS_PER_CALL * this.step;
     for (let from = begin; from < end && !this.stopped; from += span) {
       const wanted = targets.filter((t) => !failed.has(t.id));
@@ -485,6 +490,7 @@ export class IntuisEnergyPlatform implements DynamicPlatformPlugin {
       }
       const part = await this.fetchSamples(wanted, from, Math.min(from + span, end));
       part.failed.forEach((id) => failed.add(id));
+      error = part.error ?? error;
       for (const [id, found] of part.samples) {
         samples.set(id, [...(samples.get(id) ?? []), ...found]);
       }
@@ -492,7 +498,7 @@ export class IntuisEnergyPlatform implements DynamicPlatformPlugin {
     if (this.stopped) {
       targets.forEach((t) => failed.add(t.id));
     }
-    return { samples, failed };
+    return { samples, failed, error };
   }
 
   private async fetchSamples(targets: MeasureTarget[], begin: number, end: number): Promise<EnergyRead> {
@@ -500,11 +506,13 @@ export class IntuisEnergyPlatform implements DynamicPlatformPlugin {
     const homeId = this.home!.id;
     let result = new Map<string, EnergySample[]>();
     const failed = new Set<string>();
+    let reason: unknown;
     try {
       result = await client.getHomeEnergy(homeId, targets, this.scale, begin, end);
     } catch (error) {
       this.debug('gethomemeasure failed, falling back to one room per call:', errorMessage(error));
       targets.filter((t) => t.kind === 'module').forEach((t) => failed.add(t.id));
+      reason = error;
     }
     // Fallback, one room per call. A water heater only answers at module level (above).
     for (const target of targets) {
@@ -524,10 +532,11 @@ export class IntuisEnergyPlatform implements DynamicPlatformPlugin {
         } else {
           this.debug(`getroommeasure ${target.id} :`, errorMessage(error));
           failed.add(target.id);
+          reason = error;
         }
       }
     }
-    return { samples: result, failed };
+    return { samples: result, failed, error: failed.size > 0 ? reason : undefined };
   }
 
   private async poll(): Promise<void> {
@@ -545,6 +554,7 @@ export class IntuisEnergyPlatform implements DynamicPlatformPlugin {
       const late = devices.filter(isLate);
       const samples = new Map<string, EnergySample[]>();
       const failed = new Set<string>();
+      let reason: unknown;
       const read = async (group: Device[], begin: number) => {
         if (group.length === 0) {
           return;
@@ -552,6 +562,7 @@ export class IntuisEnergyPlatform implements DynamicPlatformPlugin {
         const part = await this.readEnergy(group.map((d) => d.target), align(begin), now);
         part.samples.forEach((found, id) => samples.set(id, found));
         part.failed.forEach((id) => failed.add(id));
+        reason = part.error ?? reason;
       };
       await read(devices.filter((d) => !isLate(d)), now - this.lookbackSeconds);
       const catchUpFrom = Math.max(Math.min(...late.map((d) => d.tracker.openFrom(now))), now - CATCH_UP_MAX_SECONDS);
@@ -559,6 +570,10 @@ export class IntuisEnergyPlatform implements DynamicPlatformPlugin {
       if (this.stopped) {
         return;
       }
+      if (failed.size > 0 && !this.energyFailing) {
+        this.log.warn(`Energy read failed for ${failed.size} of ${devices.length} device(s), next try at the next poll:`, errorMessage(reason));
+      }
+      this.energyFailing = failed.size > 0;
       // Only a break longer than the usual window is worth a line: a shorter one never lost anything.
       if (late.some((d) => missed(d) > this.lookbackSeconds && !failed.has(d.target.id))) {
         this.log.info(`Catching up after a long break: energy read again from ${new Date(catchUpFrom * 1000).toISOString()}.`);

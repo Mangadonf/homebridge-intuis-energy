@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.3 (2026-12-29)
+
+- **An outage of the energy reads now shows in the log.** `Energy read failed` was documented, but a failed read was only visible with debug logging on. It now gives one warning per outage, with the reason (cloud unreachable, sign-in refused…). No energy is lost: the missed hours are read again, up to 30 days back.
+- New "Certified by Homebridge" badge in the README. It replaces the "Verified by Homebridge" one and always shows the result of Homebridge's checks for the newest version.
+- README and **Support** tab brought in line with each other and with the plugin: same troubleshooting messages in both, 4-hour average power of the whole-home meter, `homestatus` in the diagram.
+
 ## 0.3.2 (2026-12-27)
 
 Documentation only: the plugin works exactly as in 0.3.1.

@@ -367,6 +367,22 @@ test('an outage of the meter status gives one warning, not one every 5 minutes',
   run.api.emit('shutdown');
 });
 
+test('an outage of the energy reads gives one warning, and another only after a recovery', async () => {
+  const run = await account();
+  const warnings = () => run.lines.filter((l) => l.startsWith('warn Energy read failed'));
+  run.cloud.energyFails = true;
+  await run.platform.poll();
+  await run.platform.poll();
+  assert.equal(warnings().length, 1);
+  assert.match(warnings()[0], /1 of 1 device\(s\).*down/);
+  run.cloud.energyFails = false;
+  await run.platform.poll();
+  run.cloud.energyFails = true;
+  await run.platform.poll();
+  assert.equal(warnings().length, 2);
+  run.api.emit('shutdown');
+});
+
 test('the version shown on accessories matches package.json', async () => {
   const { readFile } = await import('node:fs/promises');
   const { PLUGIN_VERSION } = await import('../settings.js');
